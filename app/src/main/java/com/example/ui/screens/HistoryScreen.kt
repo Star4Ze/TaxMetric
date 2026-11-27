@@ -248,12 +248,11 @@ fun HistoryScreen(
             }
         }
 
-        // Bottom add button
+        // Bottom add button (transparent background)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(colors.background.copy(alpha = 0.94f))
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             YellowPrimaryButton(

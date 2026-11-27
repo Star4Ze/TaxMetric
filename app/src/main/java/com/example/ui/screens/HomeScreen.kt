@@ -113,17 +113,7 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Заголовок «Деньги»
-            item {
-                Text(
-                    text = stringResource(R.string.home_title),
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = colors.primaryText,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                )
-            }
-
-            // 2. Блок «Сегодня / За неделю / За месяц» (тап по сумме переключает все показатели на экране; тап по плашке -> Аналитика)
+            // 1. Блок «Сегодня / За неделю / За месяц» (тап по сумме переключает все показатели на экране; тап по плашке -> Аналитика)
             item {
                 TaxiCard(
                     onClick = onOpenAnalytics,
@@ -556,12 +546,11 @@ fun HomeScreen(
             }
         }
 
-        // 8. Крупная жёлтая кнопка «Добавить запись» внизу над навигацией
+        // 7. Крупная жёлтая кнопка «Добавить запись» внизу над навигацией (прозрачный фон)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(colors.background.copy(alpha = 0.94f))
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             YellowPrimaryButton(

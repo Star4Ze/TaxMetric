@@ -68,6 +68,7 @@ data class FuelSettingHistoryItem(
 data class AppSettings(
     val fuelPrice: Double = 60.0,
     val fuelConsumption: Double = 9.5,
+    val isOnboardingCompleted: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.AUTO_TIME,
     val nightStartMinuteOfDay: Int = 16 * 60, // 16:00
     val nightEndMinuteOfDay: Int = 7 * 60,    // 07:00

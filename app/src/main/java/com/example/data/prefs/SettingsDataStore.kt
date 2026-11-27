@@ -31,6 +31,7 @@ class SettingsDataStore(context: Context) {
     private object Keys {
         val FUEL_PRICE = doublePreferencesKey("fuel_price")
         val FUEL_CONSUMPTION = doublePreferencesKey("fuel_consumption")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val NIGHT_START_MIN = intPreferencesKey("night_start_min")
         val NIGHT_END_MIN = intPreferencesKey("night_end_min")
@@ -54,6 +55,7 @@ class SettingsDataStore(context: Context) {
         AppSettings(
             fuelPrice = prefs[Keys.FUEL_PRICE] ?: defaults.fuelPrice,
             fuelConsumption = prefs[Keys.FUEL_CONSUMPTION] ?: defaults.fuelConsumption,
+            isOnboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: defaults.themeMode,
             nightStartMinuteOfDay = prefs[Keys.NIGHT_START_MIN] ?: defaults.nightStartMinuteOfDay,
@@ -91,6 +93,14 @@ class SettingsDataStore(context: Context) {
         dataStore.edit { prefs ->
             prefs[Keys.FUEL_PRICE] = price.coerceAtLeast(0.0)
             prefs[Keys.FUEL_CONSUMPTION] = consumption.coerceAtLeast(0.0)
+        }
+    }
+
+    suspend fun completeOnboardingFuel(price: Double, consumption: Double) {
+        dataStore.edit { prefs ->
+            prefs[Keys.FUEL_PRICE] = price.coerceAtLeast(0.0)
+            prefs[Keys.FUEL_CONSUMPTION] = consumption.coerceAtLeast(0.0)
+            prefs[Keys.ONBOARDING_COMPLETED] = true
         }
     }
 
@@ -139,6 +149,7 @@ class SettingsDataStore(context: Context) {
         dataStore.edit { prefs ->
             prefs[Keys.FUEL_PRICE] = settings.fuelPrice.coerceAtLeast(0.0)
             prefs[Keys.FUEL_CONSUMPTION] = settings.fuelConsumption.coerceAtLeast(0.0)
+            prefs[Keys.ONBOARDING_COMPLETED] = true
             prefs[Keys.THEME_MODE] = settings.themeMode.name
             prefs[Keys.NIGHT_START_MIN] = settings.nightStartMinuteOfDay
             prefs[Keys.NIGHT_END_MIN] = settings.nightEndMinuteOfDay

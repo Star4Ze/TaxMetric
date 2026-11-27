@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -69,6 +70,7 @@ import com.example.ui.screens.EntryEditorScreen
 import com.example.ui.screens.GoalsBottomSheet
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.OnboardingFuelScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.TaxiTheme
 import com.example.ui.theme.TaxiTrackerTheme
@@ -136,6 +138,7 @@ fun TaxiTrackerApp(
     }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val loadedSettings by viewModel.loadedSettings.collectAsStateWithLifecycle()
     val nowClock by viewModel.nowClock.collectAsStateWithLifecycle()
     val todayDate by viewModel.todayDate.collectAsStateWithLifecycle()
     val homeUiState by viewModel.homeUiState.collectAsStateWithLifecycle()
@@ -147,15 +150,16 @@ fun TaxiTrackerApp(
     val fuelHistory by viewModel.fuelHistory.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
 
+    val effectiveSettings = loadedSettings ?: settings
     val isSystemDark = isSystemInDarkTheme()
-    val darkTheme = when (settings.themeMode) {
+    val darkTheme = when (effectiveSettings.themeMode) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
         ThemeMode.SYSTEM -> isSystemDark
         ThemeMode.AUTO_TIME -> TaxiCalculations.isAutoNightThemeActive(
             nowTime = nowClock,
-            nightStartMinuteOfDay = settings.nightStartMinuteOfDay,
-            nightEndMinuteOfDay = settings.nightEndMinuteOfDay
+            nightStartMinuteOfDay = effectiveSettings.nightStartMinuteOfDay,
+            nightEndMinuteOfDay = effectiveSettings.nightEndMinuteOfDay
         )
     }
 
@@ -238,6 +242,36 @@ fun TaxiTrackerApp(
                 snackbarHostState.showSnackbar(msg)
                 viewModel.clearStatusMessage()
             }
+        }
+
+        val currentLoaded = loadedSettings
+        if (currentLoaded == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.background)
+            )
+            return@TaxiTrackerTheme
+        }
+
+        if (!currentLoaded.isOnboardingCompleted) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = colors.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+            ) { innerPadding ->
+                OnboardingFuelScreen(
+                    onComplete = { price, consumption ->
+                        viewModel.completeOnboardingFuel(price, consumption)
+                    },
+                    onRestoreBackup = {
+                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            return@TaxiTrackerTheme
         }
 
         val backStackEntry by navController.currentBackStackEntryAsState()

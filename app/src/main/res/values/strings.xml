@@ -65,4 +65,13 @@
     <string name="settings_backup_import">Восстановить из файла</string>
     <string name="settings_first_day_title">Первый день недели</string>
     <string name="settings_about_title">О приложении</string>
+
+    <!-- First-launch fuel onboarding -->
+    <string name="onboarding_title">Настройка топлива</string>
+    <string name="onboarding_subtitle">Укажите цену литра и расход автомобиля. Данные сразу сохранятся в настройках для расчёта чистого дохода.</string>
+    <string name="onboarding_fuel_price_label">Цена литра, ₽</string>
+    <string name="onboarding_fuel_consumption_label">Расход на 100 км, л</string>
+    <string name="onboarding_continue">Продолжить</string>
+    <string name="onboarding_restore_backup">Восстановить из резервной копии</string>
+    <string name="onboarding_settings_hint">Эти значения можно изменить в любой момент в разделе «Настройки».</string>
 </resources>

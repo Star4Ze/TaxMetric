@@ -118,6 +118,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage
 
+    val loadedSettings: StateFlow<AppSettings?> = repository.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val settings: StateFlow<AppSettings> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
@@ -313,6 +316,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure {
                     _statusMessage.value = "Не удалось сохранить настройки топлива"
+                }
+        }
+    }
+
+    fun completeOnboardingFuel(price: Double, consumption: Double) {
+        viewModelScope.launch {
+            repository.completeOnboardingFuel(price, consumption)
+                .onFailure {
+                    _statusMessage.value = "Не удалось сохранить параметры топлива"
                 }
         }
     }

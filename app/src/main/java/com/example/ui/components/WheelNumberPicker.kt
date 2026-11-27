@@ -1,7 +1,10 @@
 package com.example.ui.components
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.SoundPool
+import android.os.SystemClock
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -47,10 +50,73 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.ui.theme.TaxiTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+/**
+ * Общий проигрыватель короткого звука щелчка барабана (часы, минуты, заказы)
+ * на базе SoundPool с минимальной задержкой и без перехвата аудиофокуса музыки/навигатора.
+ */
+private object WheelTickSoundPlayer {
+    @Volatile
+    private var soundPool: SoundPool? = null
+
+    @Volatile
+    private var soundId: Int = 0
+
+    @Volatile
+    private var isLoaded: Boolean = false
+
+    @Volatile
+    private var lastPlayElapsedMs: Long = 0L
+
+    fun preload(context: Context) {
+        if (soundPool != null) return
+        synchronized(this) {
+            if (soundPool != null) return
+            runCatching {
+                val appContext = context.applicationContext
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val pool = SoundPool.Builder()
+                    .setMaxStreams(4)
+                    .setAudioAttributes(attrs)
+                    .build()
+                pool.setOnLoadCompleteListener { _, sampleId, status ->
+                    if (status == 0 && sampleId == soundId) {
+                        isLoaded = true
+                    }
+                }
+                soundId = pool.load(appContext, R.raw.wheel_tick, 1)
+                soundPool = pool
+            }
+        }
+    }
+
+    fun play(context: Context) {
+        preload(context)
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (audioManager != null && audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPlayElapsedMs < 24L) return
+        lastPlayElapsedMs = now
+
+        val pool = soundPool
+        val id = soundId
+        if (pool != null && id != 0 && isLoaded) {
+            runCatching {
+                pool.play(id, 0.85f, 0.85f, 1, 0, 1.0f)
+            }
+        }
+    }
+}
 
 /**
  * Компактный вертикальный барабан-колесо для выбора числа (часы, минуты, заказы).
@@ -75,10 +141,11 @@ fun WheelNumberPicker(
     val colors = TaxiTheme.colors
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(context) {
+        WheelTickSoundPlayer.preload(context)
+    }
 
     val itemHeight = 30.dp
     val pickerHeight = itemHeight * 3 // Compact 90dp total drum height
@@ -151,9 +218,7 @@ fun WheelNumberPicker(
                 if (newVal != lastEmittedValue) {
                     lastEmittedValue = newVal
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    runCatching {
-                        audioManager?.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.45f)
-                    }
+                    WheelTickSoundPlayer.play(context)
                     onValueChange(newVal)
                 }
             }

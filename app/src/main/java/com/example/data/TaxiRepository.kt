@@ -70,6 +70,17 @@ class TaxiRepository(
         }
     }
 
+    suspend fun completeOnboardingFuel(price: Double, consumption: Double): Result<Unit> = runCatching {
+        settingsDataStore.completeOnboardingFuel(price, consumption)
+        dao.insertFuelHistory(
+            FuelHistoryEntity(
+                changedAt = System.currentTimeMillis(),
+                fuelPrice = price,
+                fuelConsumption = consumption
+            )
+        )
+    }
+
     suspend fun updateThemeMode(mode: ThemeMode) {
         settingsDataStore.updateThemeMode(mode)
     }
