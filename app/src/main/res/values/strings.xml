@@ -1,0 +1,68 @@
+<resources>
+    <string name="app_name">Трекер таксиста</string>
+
+    <!-- Navigation tabs -->
+    <string name="nav_home">Главная</string>
+    <string name="nav_analytics">Аналитика</string>
+    <string name="nav_history">История</string>
+    <string name="nav_settings">Настройки</string>
+
+    <!-- Home screen -->
+    <string name="home_title">Деньги</string>
+    <string name="home_today">Сегодня</string>
+    <string name="home_history_card">История записей</string>
+    <string name="home_avg_hourly_title">Ваш средний доход</string>
+    <string name="home_for_today">За сегодня</string>
+    <string name="home_net_today">Чистый доход сегодня</string>
+    <string name="home_goal_title">Цель</string>
+    <string name="home_set_goal">Поставить цель</string>
+    <string name="home_mileage_time_title">Пробег и время сегодня</string>
+    <string name="home_add_entry">Добавить запись</string>
+
+    <!-- Entry editor -->
+    <string name="editor_new_title">Новая запись</string>
+    <string name="editor_edit_title">Редактирование</string>
+    <string name="editor_worked_label">Отработано</string>
+    <string name="editor_income_label">Доход за смену, ₽</string>
+    <string name="editor_add_tips">+ Чаевые</string>
+    <string name="editor_tips_label">Чаевые, ₽</string>
+    <string name="editor_mileage_label">Пробег, км</string>
+    <string name="editor_orders_label">Заказов</string>
+    <string name="editor_expenses_title">Расходы</string>
+    <string name="editor_add_expense">+ Добавить расход</string>
+    <string name="editor_end_time_label">Окончание работы</string>
+    <string name="editor_note_label">Заметка</string>
+    <string name="editor_save">Сохранить</string>
+    <string name="editor_delete">Удалить запись</string>
+    <string name="editor_apply_current_fuel">Применить текущие настройки топлива</string>
+
+    <!-- Analytics -->
+    <string name="analytics_tab_comparison">Сравнение</string>
+    <string name="analytics_tab_details">Детализация</string>
+    <string name="analytics_granularity_title">Детализация</string>
+    <string name="analytics_by_days">По дням</string>
+    <string name="analytics_by_weeks">По неделям</string>
+    <string name="analytics_by_months">По месяцам</string>
+    <string name="analytics_choose">Выбрать</string>
+    <string name="analytics_when_better">Когда лучше работалось</string>
+    <string name="analytics_heatmap_title">Тепловая карта (₽/час)</string>
+    <string name="analytics_weekdays_title">Дни недели</string>
+    <string name="analytics_best_hours_title">Лучшие часы старта</string>
+    <string name="analytics_forecast_title">Прогноз (оценка)</string>
+
+    <!-- History -->
+    <string name="history_title">История</string>
+    <string name="history_empty">Записей пока нет</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Настройки</string>
+    <string name="settings_fuel_title">Топливо</string>
+    <string name="settings_fuel_hint">Изменение не влияет на прошлые записи</string>
+    <string name="settings_goals_title">Цели</string>
+    <string name="settings_theme_title">Тема</string>
+    <string name="settings_backup_title">Резервная копия</string>
+    <string name="settings_backup_export">Сохранить копию в файл</string>
+    <string name="settings_backup_import">Восстановить из файла</string>
+    <string name="settings_first_day_title">Первый день недели</string>
+    <string name="settings_about_title">О приложении</string>
+</resources>

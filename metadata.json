@@ -1,0 +1,6 @@
+{
+  "name": "Трекер таксиста",
+  "description": "Офлайн-учёт доходов, чаевых, пробега, топлива и аналитики работы таксиста",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
