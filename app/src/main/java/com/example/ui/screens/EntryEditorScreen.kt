@@ -285,7 +285,7 @@ fun EntryEditorScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // 1. Отработано (компактные барабаны: часы и зацикленные минуты 0..59)
-                item {
+                item(key = "editor_duration_card") {
                     TaxiCard(contentPadding = 16.dp) {
                         Text(
                             text = stringResource(R.string.editor_worked_label),
@@ -381,11 +381,21 @@ fun EntryEditorScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+
+                        if (totalDurationMin >= 1 && startDate != endDate) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Смена через полночь: время и сумма распределятся между двумя днями пропорционально часам",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.accentBlue,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
                     }
                 }
 
                 // 2, 3, 4. Доход за смену + «+ Чаевые» + Пробег
-                item {
+                item(key = "editor_income_card") {
                     TaxiCard(contentPadding = 16.dp) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -496,8 +506,8 @@ fun EntryEditorScreen(
                     }
                 }
 
-                // 5. Заказов — компактное колесо сразу на экране (— / 1..50, ручной ввод до 999)
-                item {
+                // 5. Заказов — компактное колесо сразу на экране (— / 1..35, ручной ввод до 999)
+                item(key = "editor_orders_card") {
                     TaxiCard(contentPadding = 16.dp) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -537,7 +547,7 @@ fun EntryEditorScreen(
                 }
 
                 // 6. Блок «Расходы»: Топливо (без слова «автоматически») + доп. расходы
-                item {
+                item(key = "editor_expenses_card") {
                     TaxiCard(contentPadding = 16.dp) {
                         Text(
                             text = stringResource(R.string.editor_expenses_title),
@@ -759,7 +769,7 @@ fun EntryEditorScreen(
                 }
 
                 // 7. Заметка (необязательно)
-                item {
+                item(key = "editor_note_card") {
                     TaxiCard(contentPadding = 16.dp) {
                         OutlinedTextField(
                             value = noteText,

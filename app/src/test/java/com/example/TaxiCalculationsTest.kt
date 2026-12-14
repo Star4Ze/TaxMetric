@@ -372,4 +372,131 @@ class TaxiCalculationsTest {
         assertNotNull(weekTip)
         assertTrue(weekTip!!.contains("Пт"))
     }
+
+    @Test
+    fun splitEntryByCalendarDay_splits12hShiftEndingAt0200Into10hPrevDayAnd2hEndDay() {
+        val day1 = LocalDate.of(2026, 12, 13)
+        val day2 = LocalDate.of(2026, 12, 14)
+        val endAt = epochMs(day2, 2, 0)
+        val startAt = TaxiCalculations.calculateStartAt(endAt, 12 * 60) // day1 14:00
+
+        val entry = WorkEntryData(
+            id = 42L,
+            endAt = endAt,
+            durationMin = 12 * 60,
+            startAt = startAt,
+            incomeKopecks = 12_000_00L,
+            tipsKopecks = 600_00L,
+            mileageKm = 240.0,
+            orders = 24,
+            fuelPriceSnapshot = 60.0,
+            fuelConsumptionSnapshot = 10.0,
+            fuelCostKopecks = 1_440_00L,
+            createdAt = endAt,
+            updatedAt = endAt,
+            extraExpenses = listOf(ExtraExpenseData(title = "Мойка", amountKopecks = 600_00L))
+        )
+
+        val slices = TaxiCalculations.splitEntryByCalendarDay(entry, zone)
+        assertEquals(2, slices.size)
+
+        val s1 = slices[0]
+        val s2 = slices[1]
+        assertEquals(day1, s1.date)
+        assertEquals(day2, s2.date)
+        assertTrue(s1.isSplitAcrossDays)
+        assertTrue(s2.isSplitAcrossDays)
+        assertEquals(42L, s1.originalEntryId)
+        assertEquals(42L, s2.originalEntryId)
+
+        // 10h on day1 (10/12), 2h on day2 (2/12)
+        assertEquals(600, s1.entry.durationMin)
+        assertEquals(120, s2.entry.durationMin)
+        assertEquals(10_000_00L, s1.entry.incomeKopecks)
+        assertEquals(2_000_00L, s2.entry.incomeKopecks)
+        assertEquals(500_00L, s1.entry.tipsKopecks)
+        assertEquals(100_00L, s2.entry.tipsKopecks)
+        assertEquals(1_200_00L, s1.entry.fuelCostKopecks)
+        assertEquals(240_00L, s2.entry.fuelCostKopecks)
+        assertEquals(20, s1.entry.orders)
+        assertEquals(4, s2.entry.orders)
+        assertEquals(200.0, s1.entry.mileageKm, 0.001)
+        assertEquals(40.0, s2.entry.mileageKm, 0.001)
+        assertEquals(500_00L, s1.entry.extraExpenses.first().amountKopecks)
+        assertEquals(100_00L, s2.entry.extraExpenses.first().amountKopecks)
+
+        // Hourly rate on BOTH days equals the exact shift average (12 600 / 12h = 1 050 rub/h)
+        val m1 = TaxiCalculations.calculatePeriodMetrics(listOf(s1.entry))
+        val m2 = TaxiCalculations.calculatePeriodMetrics(listOf(s2.entry))
+        assertEquals(1_050_00L, m1.grossPerHourKopecks)
+        assertEquals(1_050_00L, m2.grossPerHourKopecks)
+
+        // Combining both slices in a wider period preserves exact totals and counts as 1 unique shift
+        val combined = TaxiCalculations.calculatePeriodMetrics(slices.map { it.entry })
+        assertEquals(1, combined.entryCount)
+        assertEquals(12 * 60, combined.durationMin)
+        assertEquals(12_600_00L, combined.revenueKopecks)
+        assertEquals(24, combined.ordersTotal)
+    }
+
+    @Test
+    fun splitEntryByCalendarDay_exactMidnightEnd_belongsEntirelyToPrevDay() {
+        val day1 = LocalDate.of(2026, 12, 13)
+        val day2 = LocalDate.of(2026, 12, 14)
+        val endAt = epochMs(day2, 0, 0) // 00:00
+        val startAt = TaxiCalculations.calculateStartAt(endAt, 10 * 60) // day1 14:00
+
+        val entry = WorkEntryData(
+            id = 7L,
+            endAt = endAt,
+            durationMin = 10 * 60,
+            startAt = startAt,
+            incomeKopecks = 8_000_00L,
+            tipsKopecks = 0L,
+            mileageKm = 150.0,
+            fuelPriceSnapshot = 60.0,
+            fuelConsumptionSnapshot = 9.0,
+            fuelCostKopecks = 810_00L,
+            createdAt = endAt,
+            updatedAt = endAt
+        )
+
+        val slices = TaxiCalculations.splitEntryByCalendarDay(entry, zone)
+        assertEquals(1, slices.size)
+        assertEquals(day1, slices[0].date)
+        assertFalse(slices[0].isSplitAcrossDays)
+        assertEquals(8_000_00L, slices[0].entry.incomeKopecks)
+    }
+
+    @Test
+    fun splitEntryByCalendarDay_nonDivisibleAmountsPreserveExactSum() {
+        val day1 = LocalDate.of(2026, 12, 13)
+        val day2 = LocalDate.of(2026, 12, 14)
+        val endAt = epochMs(day2, 1, 0)
+        val startAt = TaxiCalculations.calculateStartAt(endAt, 3 * 60) // 2h day1, 1h day2
+
+        val entry = WorkEntryData(
+            id = 99L,
+            endAt = endAt,
+            durationMin = 180,
+            startAt = startAt,
+            incomeKopecks = 1_000_01L, // not evenly divisible by 3
+            tipsKopecks = 100_01L,
+            mileageKm = 100.0,
+            orders = 10,
+            fuelPriceSnapshot = 60.0,
+            fuelConsumptionSnapshot = 9.0,
+            fuelCostKopecks = 540_01L,
+            createdAt = endAt,
+            updatedAt = endAt
+        )
+
+        val slices = TaxiCalculations.splitEntryByCalendarDay(entry, zone)
+        assertEquals(2, slices.size)
+        assertEquals(entry.incomeKopecks, slices.sumOf { it.entry.incomeKopecks })
+        assertEquals(entry.tipsKopecks, slices.sumOf { it.entry.tipsKopecks })
+        assertEquals(entry.fuelCostKopecks, slices.sumOf { it.entry.fuelCostKopecks })
+        assertEquals(entry.durationMin, slices.sumOf { it.entry.durationMin })
+        assertEquals(entry.orders, slices.sumOf { it.entry.orders ?: 0 })
+    }
 }

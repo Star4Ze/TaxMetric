@@ -62,6 +62,12 @@ interface TaxiDao {
     @Query("DELETE FROM fuel_history")
     suspend fun clearAllFuelHistory()
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAppSettings(settings: AppSettingsEntity)
+
+    @Query("SELECT * FROM app_settings WHERE id = 1 LIMIT 1")
+    suspend fun getAppSettingsOnce(): AppSettingsEntity?
+
     @Transaction
     suspend fun upsertEntryWithExpenses(
         entry: WorkEntryEntity,

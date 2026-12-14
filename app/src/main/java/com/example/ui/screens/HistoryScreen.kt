@@ -41,8 +41,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.DailyWorkSlice
 import com.example.domain.Formatters
-import com.example.domain.WorkEntryData
 import com.example.ui.HistoryDayGroup
 import com.example.ui.HistoryFilterPreset
 import com.example.ui.HistoryFilterState
@@ -71,7 +71,7 @@ fun HistoryScreen(
     val zoneId = ZoneId.systemDefault()
 
     var showCalendarSheet by remember { mutableStateOf(false) }
-    var entryToDelete by remember { mutableStateOf<WorkEntryData?>(null) }
+    var sliceToDelete by remember { mutableStateOf<DailyWorkSlice?>(null) }
 
     Box(
         modifier = modifier
@@ -235,12 +235,16 @@ fun HistoryScreen(
                             }
                         }
 
-                        items(group.entries, key = { it.id }) { entry ->
+                        items(
+                            items = group.slices,
+                            key = { "${group.date}_${it.originalEntryId}" },
+                            contentType = { "history_entry_card" }
+                        ) { slice ->
                             HistoryEntryCard(
-                                entry = entry,
+                                slice = slice,
                                 zoneId = zoneId,
-                                onClick = { onEditEntry(entry.id) },
-                                onRequestDelete = { entryToDelete = entry }
+                                onClick = { onEditEntry(slice.originalEntryId) },
+                                onRequestDelete = { sliceToDelete = slice }
                             )
                         }
                     }
@@ -289,29 +293,35 @@ fun HistoryScreen(
         )
     }
 
-    entryToDelete?.let { entry ->
+    sliceToDelete?.let { slice ->
+        val entry = slice.entry
+        val endLabel = formatSliceEndTime(slice, zoneId)
         AlertDialog(
-            onDismissRequest = { entryToDelete = null },
+            onDismissRequest = { sliceToDelete = null },
             containerColor = colors.cardSurface,
             title = { Text("Удалить запись?", color = colors.primaryText) },
             text = {
                 Text(
-                    text = "Запись за ${Formatters.formatTime(entry.startAt, zoneId)}–${Formatters.formatTime(entry.endAt, zoneId)} (${Formatters.formatMoney(entry.revenueKopecks)}) будет удалена.",
+                    text = if (slice.isSplitAcrossDays) {
+                        "Ночная смена (${Formatters.formatDuration(slice.originalDurationMin)}, часть ${Formatters.formatTime(entry.startAt, zoneId)}–$endLabel) будет удалена целиком за оба дня."
+                    } else {
+                        "Запись за ${Formatters.formatTime(entry.startAt, zoneId)}–$endLabel (${Formatters.formatMoney(entry.revenueKopecks)}) будет удалена."
+                    },
                     color = colors.secondaryText
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDeleteEntry(entry.id)
-                        entryToDelete = null
+                        onDeleteEntry(slice.originalEntryId)
+                        sliceToDelete = null
                     }
                 ) {
                     Text("Удалить", color = colors.trendNegative, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { entryToDelete = null }) {
+                TextButton(onClick = { sliceToDelete = null }) {
                     Text("Отмена", color = colors.primaryText)
                 }
             }
@@ -319,19 +329,31 @@ fun HistoryScreen(
     }
 }
 
+private fun formatSliceEndTime(slice: DailyWorkSlice, zoneId: ZoneId): String {
+    val endZoned = java.time.Instant.ofEpochMilli(slice.entry.endAt).atZone(zoneId)
+    return if (endZoned.toLocalDate().isAfter(slice.date) && endZoned.hour == 0 && endZoned.minute == 0) {
+        "24:00"
+    } else {
+        Formatters.formatTime(slice.entry.endAt, zoneId)
+    }
+}
+
 @Composable
 private fun HistoryEntryCard(
-    entry: WorkEntryData,
+    slice: DailyWorkSlice,
     zoneId: ZoneId,
     onClick: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
     val colors = TaxiTheme.colors
+    val entry = slice.entry
+    val startTimeStr = Formatters.formatTime(entry.startAt, zoneId)
+    val endTimeStr = formatSliceEndTime(slice, zoneId)
 
     TaxiCard(
         onClick = onClick,
         contentPadding = 16.dp,
-        modifier = Modifier.testTag("history_entry_${entry.id}")
+        modifier = Modifier.testTag("history_entry_${slice.originalEntryId}")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -340,7 +362,7 @@ private fun HistoryEntryCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${Formatters.formatTime(entry.startAt, zoneId)}–${Formatters.formatTime(entry.endAt, zoneId)}",
+                    text = "$startTimeStr–$endTimeStr",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.primaryText
                 )
@@ -381,6 +403,7 @@ private fun HistoryEntryCard(
         }
 
         val tags = buildList {
+            if (slice.isSplitAcrossDays) add("Часть смены (${Formatters.formatDuration(slice.originalDurationMin)})")
             if (entry.tipsKopecks > 0L) add("Чаевые ${Formatters.formatMoney(entry.tipsKopecks)}")
             if (entry.orders != null && entry.orders > 0) add("${entry.orders} зак.")
             if (entry.extraExpensesTotalKopecks > 0L) add("Доп. −${Formatters.formatMoney(entry.extraExpensesTotalKopecks)}")

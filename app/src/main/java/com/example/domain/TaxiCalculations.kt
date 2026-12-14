@@ -10,6 +10,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
@@ -34,6 +35,140 @@ object TaxiCalculations {
      */
     fun entryLocalDate(endAt: Long, zoneId: ZoneId = ZoneId.systemDefault()): LocalDate {
         return Instant.ofEpochMilli(endAt).atZone(zoneId).toLocalDate()
+    }
+
+    /**
+     * Распределяет смену пропорционально по календарным дням, если она пересекает полночь.
+     * Например, смена 12 часов с окончанием в 02:00 (начало в 14:00 предыдущего дня)
+     * раскладывается на 10 часов (10/12 суммы, пробега, топлива и заказов) в предыдущий день
+     * и 2 часа (2/12) в день окончания. Сумма частей в точности равна исходной записи.
+     */
+    fun splitEntryByCalendarDay(
+        entry: WorkEntryData,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<DailyWorkSlice> {
+        if (entry.endAt <= entry.startAt || entry.durationMin <= 0) {
+            return listOf(
+                DailyWorkSlice(
+                    date = entryLocalDate(entry.endAt, zoneId),
+                    originalEntryId = entry.id,
+                    isSplitAcrossDays = false,
+                    originalDurationMin = entry.durationMin,
+                    entry = entry
+                )
+            )
+        }
+
+        data class RawDayPart(
+            val date: LocalDate,
+            val startMs: Long,
+            val endMs: Long,
+            val durationMs: Long
+        )
+
+        val parts = ArrayList<RawDayPart>(2)
+        var cursorMs = entry.startAt
+        while (cursorMs < entry.endAt) {
+            val cursorZoned = Instant.ofEpochMilli(cursorMs).atZone(zoneId)
+            val dayDate = cursorZoned.toLocalDate()
+            val nextDayStartMs = dayDate.plusDays(1)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+            val sliceEndMs = min(entry.endAt, nextDayStartMs)
+            val sliceMs = (sliceEndMs - cursorMs).coerceAtLeast(0L)
+            if (sliceMs > 0L) {
+                parts.add(RawDayPart(dayDate, cursorMs, sliceEndMs, sliceMs))
+            }
+            cursorMs = if (sliceEndMs > cursorMs) sliceEndMs else cursorMs + 60_000L
+        }
+
+        if (parts.size <= 1) {
+            val singleDate = parts.firstOrNull()?.date ?: entryLocalDate(entry.endAt, zoneId)
+            return listOf(
+                DailyWorkSlice(
+                    date = singleDate,
+                    originalEntryId = entry.id,
+                    isSplitAcrossDays = false,
+                    originalDurationMin = entry.durationMin,
+                    entry = entry
+                )
+            )
+        }
+
+        val weights = parts.map { it.durationMs }
+        val totalWeight = weights.sum().coerceAtLeast(1L).toDouble()
+
+        val durations = allocateProportionalLong(entry.durationMin.toLong(), weights).map { it.toInt() }
+        val incomes = allocateProportionalLong(entry.incomeKopecks, weights)
+        val tips = allocateProportionalLong(entry.tipsKopecks, weights)
+        val fuels = allocateProportionalLong(entry.fuelCostKopecks, weights)
+        val ordersPerPart = entry.orders?.let { totalOrders ->
+            allocateProportionalLong(totalOrders.toLong(), weights).map { it.toInt() }
+        }
+        val extraExpensesPerExpense = entry.extraExpenses.map { exp ->
+            exp to allocateProportionalLong(exp.amountKopecks, weights)
+        }
+
+        return parts.mapIndexed { idx, part ->
+            val fraction = part.durationMs.toDouble() / totalWeight
+            val partExpenses = extraExpensesPerExpense.map { (exp, amounts) ->
+                exp.copy(amountKopecks = amounts[idx])
+            }
+            val slicedEntry = entry.copy(
+                startAt = part.startMs,
+                endAt = part.endMs,
+                durationMin = durations[idx],
+                incomeKopecks = incomes[idx],
+                tipsKopecks = tips[idx],
+                mileageKm = entry.mileageKm * fraction,
+                orders = ordersPerPart?.get(idx),
+                fuelCostKopecks = fuels[idx],
+                extraExpenses = partExpenses
+            )
+            DailyWorkSlice(
+                date = part.date,
+                originalEntryId = entry.id,
+                isSplitAcrossDays = true,
+                originalDurationMin = entry.durationMin,
+                entry = slicedEntry
+            )
+        }
+    }
+
+    fun splitEntriesByCalendarDay(
+        entries: List<WorkEntryData>,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<DailyWorkSlice> {
+        if (entries.isEmpty()) return emptyList()
+        val result = ArrayList<DailyWorkSlice>(entries.size + 4)
+        for (entry in entries) {
+            result.addAll(splitEntryByCalendarDay(entry, zoneId))
+        }
+        return result
+    }
+
+    /**
+     * Пропорциональное распределение целой суммы методом наибольших остатков (Гамильтона),
+     * чтобы сумма всех частей всегда в точности совпадала с исходным значением.
+     */
+    private fun allocateProportionalLong(total: Long, weights: List<Long>): List<Long> {
+        if (weights.isEmpty()) return emptyList()
+        if (total == 0L) return List(weights.size) { 0L }
+        val totalWeight = weights.sum().coerceAtLeast(1L).toDouble()
+        val exact = weights.map { total.toDouble() * it.toDouble() / totalWeight }
+        val floors = exact.map { floor(it).toLong() }.toMutableList()
+        var remainder = total - floors.sum()
+        if (remainder > 0L) {
+            val order = exact.indices.sortedByDescending { idx -> exact[idx] - floors[idx] }
+            var i = 0
+            while (remainder > 0L && i < order.size) {
+                floors[order[i]] += 1L
+                remainder -= 1L
+                i++
+            }
+        }
+        return floors
     }
 
     /**
@@ -140,8 +275,18 @@ object TaxiCalculations {
             .sortedByDescending { it.value }
             .map { it.key to it.value }
 
+        val seenNonZeroIds = HashSet<Long>(entries.size)
+        var uniqueEntryCount = 0
+        for (entry in entries) {
+            if (entry.id == 0L) {
+                uniqueEntryCount++
+            } else if (seenNonZeroIds.add(entry.id)) {
+                uniqueEntryCount++
+            }
+        }
+
         return PeriodMetrics(
-            entryCount = entries.size,
+            entryCount = uniqueEntryCount,
             incomeKopecks = income,
             tipsKopecks = tips,
             revenueKopecks = revenue,
@@ -232,8 +377,9 @@ object TaxiCalculations {
         zoneId: ZoneId = ZoneId.systemDefault(),
         firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY
     ): List<WeekdayStat> {
-        val dailyRevenue = entries.groupBy { entryLocalDate(it.endAt, zoneId) }
-            .mapValues { (_, list) -> list.sumOf { it.revenueKopecks } }
+        val dailyRevenue = splitEntriesByCalendarDay(entries, zoneId)
+            .groupBy { it.date }
+            .mapValues { (_, list) -> list.sumOf { it.entry.revenueKopecks } }
 
         val byDow = dailyRevenue.entries.groupBy { it.key.dayOfWeek }
 
@@ -298,11 +444,10 @@ object TaxiCalculations {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): MonthForecast {
         val yearMonth = YearMonth.from(today)
-        val monthEntries = entries.filter {
-            val d = entryLocalDate(it.endAt, zoneId)
-            d.year == yearMonth.year && d.month == yearMonth.month && !d.isAfter(today)
+        val monthSlices = splitEntriesByCalendarDay(entries, zoneId).filter {
+            it.date.year == yearMonth.year && it.date.month == yearMonth.month && !it.date.isAfter(today)
         }
-        val byDay = monthEntries.groupBy { entryLocalDate(it.endAt, zoneId) }
+        val byDay = monthSlices.groupBy { it.date }
         val workingDaysSoFar = byDay.size
         if (workingDaysSoFar < 3) {
             return MonthForecast(
@@ -314,7 +459,7 @@ object TaxiCalculations {
             )
         }
 
-        val totalNet = byDay.values.sumOf { dayList -> dayList.sumOf { it.netIncomeKopecks } }
+        val totalNet = byDay.values.sumOf { dayList -> dayList.sumOf { it.entry.netIncomeKopecks } }
         val avgNetPerWorkingDay = (totalNet.toDouble() / workingDaysSoFar.toDouble()).roundToLong()
 
         val daysElapsed = today.dayOfMonth.coerceAtLeast(1)
@@ -512,11 +657,11 @@ object TaxiCalculations {
         firstDayOfWeek: DayOfWeek,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): List<PeriodBarBucket> {
-        val byDate = entries.groupBy { entryLocalDate(it.endAt, zoneId) }
+        val slices = splitEntriesByCalendarDay(entries, zoneId)
+        val byDate = slices.groupBy({ it.date }, { it.entry })
 
         return when (granularity) {
             AnalyticsGranularity.DAY -> {
-                // Show 30 days ending at max(today, anchorDate) or 14 days after earliest if wider
                 val endDate = if (anchorDate.isAfter(today)) anchorDate else today
                 val earliestEntryDate = byDate.keys.minOrNull()
                 val defaultStart = endDate.minusDays(29)
@@ -551,10 +696,9 @@ object TaxiCalculations {
                 (0 until 12).map { i ->
                     val wStart = startWeekStart.plusWeeks(i.toLong())
                     val wEnd = wStart.plusDays(6)
-                    val weekEntries = entries.filter {
-                        val d = entryLocalDate(it.endAt, zoneId)
-                        !d.isBefore(wStart) && !d.isAfter(wEnd)
-                    }
+                    val weekEntries = slices
+                        .filter { !it.date.isBefore(wStart) && !it.date.isAfter(wEnd) }
+                        .map { it.entry }
                     PeriodBarBucket(
                         id = "W:$wStart",
                         label = Formatters.formatWeekShortRange(wStart, wEnd),
@@ -577,10 +721,9 @@ object TaxiCalculations {
                     val ym = startYm.plusMonths(i.toLong())
                     val mStart = ym.atDay(1)
                     val mEnd = ym.atEndOfMonth()
-                    val monthEntries = entries.filter {
-                        val d = entryLocalDate(it.endAt, zoneId)
-                        !d.isBefore(mStart) && !d.isAfter(mEnd)
-                    }
+                    val monthEntries = slices
+                        .filter { !it.date.isBefore(mStart) && !it.date.isAfter(mEnd) }
+                        .map { it.entry }
                     PeriodBarBucket(
                         id = "M:$ym",
                         label = Formatters.formatMonthShort(ym),

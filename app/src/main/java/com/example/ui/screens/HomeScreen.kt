@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
@@ -46,7 +45,7 @@ import com.example.R
 import com.example.domain.Formatters
 import com.example.domain.GoalPeriod
 import com.example.ui.HomeUiState
-import com.example.ui.components.MiniSevenDayBarChart
+import com.example.ui.components.MiniPeriodBarChart
 import com.example.ui.components.TaxiCard
 import com.example.ui.components.TrendBadge
 import com.example.ui.components.YellowPrimaryButton
@@ -72,7 +71,6 @@ private enum class HomeSummaryPeriod(
 fun HomeScreen(
     uiState: HomeUiState,
     onOpenAnalytics: () -> Unit,
-    onOpenHistory: () -> Unit,
     onOpenGoals: () -> Unit,
     onAddEntry: () -> Unit,
     modifier: Modifier = Modifier
@@ -84,6 +82,12 @@ fun HomeScreen(
         HomeSummaryPeriod.TODAY -> uiState.todayMetrics
         HomeSummaryPeriod.WEEK -> uiState.weekMetrics
         HomeSummaryPeriod.MONTH -> uiState.monthMetrics
+    }
+
+    val displayedBars = when (summaryPeriod) {
+        HomeSummaryPeriod.TODAY -> uiState.last7DaysBars
+        HomeSummaryPeriod.WEEK -> uiState.last4WeeksBars
+        HomeSummaryPeriod.MONTH -> uiState.last5MonthsBars
     }
 
     val isDisplayedAboveAvgHourly = if (displayedMetrics.grossPerHourKopecks != null &&
@@ -114,7 +118,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Блок «Сегодня / За неделю / За месяц» (тап по сумме переключает все показатели на экране; тап по плашке -> Аналитика)
-            item {
+            item(key = "home_summary") {
                 TaxiCard(
                     onClick = onOpenAnalytics,
                     modifier = Modifier.testTag("home_today_card")
@@ -177,72 +181,16 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        MiniSevenDayBarChart(
-                            items = uiState.last7DaysBars,
+                        MiniPeriodBarChart(
+                            items = displayedBars,
                             modifier = Modifier.weight(0.95f)
                         )
                     }
                 }
             }
 
-            // 3. Плашка «История записей»
-            item {
-                TaxiCard(
-                    onClick = onOpenHistory,
-                    modifier = Modifier.testTag("home_history_card")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.cardTonal),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.History,
-                                    contentDescription = stringResource(R.string.home_history_card),
-                                    tint = colors.primaryText,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.home_history_card),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colors.primaryText
-                                )
-                                Text(
-                                    text = if (displayedMetrics.entryCount > 0) {
-                                        "${summaryPeriod.titleRu} записей: ${displayedMetrics.entryCount}"
-                                    } else {
-                                        "Все смены и редактирование"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.secondaryText
-                                )
-                            }
-                        }
-
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Перейти в историю",
-                            tint = colors.secondaryText
-                        )
-                    }
-                }
-            }
-
-            // 4. Плашка «Ваш средний доход» (обновляется вместе с периодом)
-            item {
+            // 2. Плашка «Ваш средний доход» (обновляется вместе с периодом)
+            item(key = "home_avg_hourly") {
                 TaxiCard(
                     onClick = onOpenAnalytics,
                     modifier = Modifier.testTag("home_avg_hourly_card")
@@ -289,8 +237,8 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Плашка «Чистый доход» (обновляется вместе с периодом: топливо + другие расходы)
-            item {
+            // 3. Плашка «Чистый доход» (обновляется вместе с периодом: топливо + другие расходы)
+            item(key = "home_net_income") {
                 TaxiCard(modifier = Modifier.testTag("home_net_today_card")) {
                     Text(
                         text = "Чистый доход ${summaryPeriod.suffixRu}",
@@ -316,8 +264,8 @@ fun HomeScreen(
                 }
             }
 
-            // 6. Плашка «Цель» (подстраивается под выбранный период если задана цель на этот период)
-            item {
+            // 4. Плашка «Цель» (подстраивается под выбранный период если задана цель на этот период)
+            item(key = "home_goal") {
                 val goalProgress = displayedGoalProgress
                 if (goalProgress != null) {
                     val recommendation = uiState.goalRecommendations[goalProgress.goal.period]
@@ -471,8 +419,8 @@ fun HomeScreen(
                 }
             }
 
-            // 7. Плашка «Пробег и время» (обновляется вместе с периодом)
-            item {
+            // 5. Плашка «Пробег и время» (обновляется вместе с периодом)
+            item(key = "home_mileage_time") {
                 TaxiCard(modifier = Modifier.testTag("home_mileage_time_card")) {
                     Text(
                         text = "Пробег и время ${summaryPeriod.suffixRu}",

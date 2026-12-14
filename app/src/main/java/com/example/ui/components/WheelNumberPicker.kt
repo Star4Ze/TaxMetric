@@ -5,9 +5,6 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
 import android.os.SystemClock
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,11 +27,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -43,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -55,14 +54,18 @@ import com.example.ui.theme.TaxiTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Общий проигрыватель короткого звука щелчка барабана (часы, минуты, заказы)
- * на базе SoundPool с минимальной задержкой и без перехвата аудиофокуса музыки/навигатора.
+ * на базе SoundPool с минимальной задержкой и кэшированием AudioManager.
  */
 private object WheelTickSoundPlayer {
     @Volatile
     private var soundPool: SoundPool? = null
+
+    @Volatile
+    private var cachedAudioManager: AudioManager? = null
 
     @Volatile
     private var soundId: Int = 0
@@ -79,6 +82,7 @@ private object WheelTickSoundPlayer {
             if (soundPool != null) return
             runCatching {
                 val appContext = context.applicationContext
+                cachedAudioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -100,12 +104,12 @@ private object WheelTickSoundPlayer {
 
     fun play(context: Context) {
         preload(context)
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val audioManager = cachedAudioManager
         if (audioManager != null && audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
             return
         }
         val now = SystemClock.elapsedRealtime()
-        if (now - lastPlayElapsedMs < 24L) return
+        if (now - lastPlayElapsedMs < 28L) return
         lastPlayElapsedMs = now
 
         val pool = soundPool
@@ -120,10 +124,11 @@ private object WheelTickSoundPlayer {
 
 /**
  * Компактный вертикальный барабан-колесо для выбора числа (часы, минуты, заказы).
- * - Плавная анимация увеличения и яркости цифры при входе в центр.
- * - Тактильный отклик (haptic) и мягкий звук щелчка при смене значения.
+ * - Оптимизирован под 120 Гц: масштаб и прозрачность вычисляются исключительно в фазе отрисовки
+ *   (Modifier.graphicsLayer) без рекомпозиций элементов во время прокрутки.
+ * - Тактильный отклик (haptic) и короткий звук щелчка при смене значения.
  * - Поддерживает зацикленную прокрутку ([circular] = true).
- * - Короткое нажатие на центральное значение открывает диалог ручного ввода.
+ * - Нажатие на центральное значение открывает диалог ручного ввода.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -141,20 +146,24 @@ fun WheelNumberPicker(
     val colors = TaxiTheme.colors
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
 
     LaunchedEffect(context) {
         WheelTickSoundPlayer.preload(context)
     }
 
     val itemHeight = 30.dp
+    val itemHeightPx = remember(density) { with(density) { itemHeight.toPx() }.coerceAtLeast(1f) }
     val pickerHeight = itemHeight * 3 // Compact 90dp total drum height
 
     val values = remember(range) { range.toList() }
+    val formattedLabels = remember(range) { values.map { formatValue(it) } }
     val size = values.size.coerceAtLeast(1)
     val useCircular = circular && size > 1
 
-    val totalItems = if (useCircular) size * 1000 else size
+    val totalItems = if (useCircular) size * 200 else size
     val midBase = if (useCircular) (totalItems / 2) - ((totalItems / 2) % size) else 0
 
     val clampedValueOffset = (value - range.first).coerceIn(0, size - 1)
@@ -164,7 +173,7 @@ fun WheelNumberPicker(
     val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
 
     var showManualDialog by remember { mutableStateOf(false) }
-    var lastEmittedValue by remember { mutableStateOf(value) }
+    var lastEmittedValue by remember { mutableIntStateOf(value) }
     var isInitialized by remember { mutableStateOf(false) }
 
     fun indexToValue(index: Int): Int {
@@ -172,10 +181,16 @@ fun WheelNumberPicker(
         return values[mod]
     }
 
+    fun currentCenteredIndex(): Int {
+        val fractional = listState.firstVisibleItemIndex +
+            (listState.firstVisibleItemScrollOffset / itemHeightPx)
+        return fractional.roundToInt().coerceIn(0, totalItems - 1)
+    }
+
     // Synchronize external value changes (e.g. manual dialog input or 24h minute clamp)
     LaunchedEffect(value, range) {
         if (value in range) {
-            val currentIdx = listState.firstVisibleItemIndex
+            val currentIdx = currentCenteredIndex()
             val currentVal = indexToValue(currentIdx)
             if (currentVal != value && !listState.isScrollInProgress) {
                 val targetIdx = if (useCircular) {
@@ -190,23 +205,9 @@ fun WheelNumberPicker(
         }
     }
 
-    val centeredIndex by remember {
-        derivedStateOf {
-            val layoutInfo = listState.layoutInfo
-            val visibleItems = layoutInfo.visibleItemsInfo
-            if (visibleItems.isEmpty()) {
-                initialIndex
-            } else {
-                val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
-                visibleItems.minByOrNull { item ->
-                    abs((item.offset + item.size / 2) - viewportCenter)
-                }?.index ?: initialIndex
-            }
-        }
-    }
-
-    LaunchedEffect(listState, range) {
-        snapshotFlow { centeredIndex }
+    // Emit value + sound + haptic on centered index changes WITHOUT triggering item recompositions
+    LaunchedEffect(listState, range, itemHeightPx) {
+        snapshotFlow { currentCenteredIndex() }
             .distinctUntilChanged()
             .collect { idx ->
                 val newVal = indexToValue(idx)
@@ -219,10 +220,34 @@ fun WheelNumberPicker(
                     lastEmittedValue = newVal
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     WheelTickSoundPlayer.play(context)
-                    onValueChange(newVal)
+                    latestOnValueChange(newVal)
                 }
             }
     }
+
+    // Silently recenter circular list when idle if user scrolled near either boundary
+    if (useCircular) {
+        LaunchedEffect(listState, range) {
+            snapshotFlow { listState.isScrollInProgress }
+                .distinctUntilChanged()
+                .collect { scrolling ->
+                    if (!scrolling) {
+                        val cur = currentCenteredIndex()
+                        val edgeMargin = size * 10
+                        if (cur < edgeMargin || cur > totalItems - edgeMargin) {
+                            val mod = ((cur % size) + size) % size
+                            listState.scrollToItem(midBase + mod)
+                        }
+                    }
+                }
+        }
+    }
+
+    val textStyle = MaterialTheme.typography.headlineMedium.copy(
+        fontSize = 26.sp,
+        lineHeight = 28.sp,
+        fontWeight = FontWeight.Bold
+    )
 
     Column(
         modifier = modifier,
@@ -267,10 +292,7 @@ fun WheelNumberPicker(
                 ) {
                     Text(
                         text = formatValue(value),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
+                        style = textStyle,
                         color = colors.primaryText,
                         textAlign = TextAlign.Center
                     )
@@ -285,69 +307,51 @@ fun WheelNumberPicker(
                         .height(pickerHeight),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    items(totalItems) { index ->
-                        val itemVal = indexToValue(index)
-                        val isCenter = index == centeredIndex
-                        val distance = abs(index - centeredIndex)
-
-                        val targetScale = when (distance) {
-                            0 -> 1.0f
-                            1 -> 0.56f
-                            else -> 0.42f
-                        }
-                        val targetAlpha = when (distance) {
-                            0 -> 1.0f
-                            1 -> 0.34f
-                            else -> 0.10f
-                        }
-
-                        val animatedScale by animateFloatAsState(
-                            targetValue = targetScale,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "wheelItemScale"
-                        )
-                        val animatedAlpha by animateFloatAsState(
-                            targetValue = targetAlpha,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "wheelItemAlpha"
-                        )
+                    items(
+                        count = totalItems,
+                        key = { it },
+                        contentType = { "wheel_digit" }
+                    ) { index ->
+                        val mod = ((index % size) + size) % size
+                        val labelText = formattedLabels[mod]
 
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(itemHeight)
                                 .clickable {
-                                    if (isCenter) {
+                                    val centered = currentCenteredIndex()
+                                    if (index == centered) {
                                         showManualDialog = true
                                     } else {
                                         scope.launch {
                                             listState.animateScrollToItem(index)
                                         }
                                     }
-                                }
-                                .then(
-                                    if (isCenter) Modifier.testTag("${testTagPrefix}_manual_trigger") else Modifier
-                                ),
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = formatValue(itemVal),
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontSize = 26.sp,
-                                    lineHeight = 28.sp,
-                                    fontWeight = if (isCenter) FontWeight.Bold else FontWeight.Medium
-                                ),
+                                text = labelText,
+                                style = textStyle,
                                 color = colors.primaryText,
                                 modifier = Modifier.graphicsLayer {
-                                    scaleX = animatedScale
-                                    scaleY = animatedScale
-                                    alpha = animatedAlpha
+                                    val centerFloat = listState.firstVisibleItemIndex +
+                                        (listState.firstVisibleItemScrollOffset / itemHeightPx)
+                                    val dist = abs(index - centerFloat).coerceIn(0f, 2f)
+                                    val scale = if (dist <= 1f) {
+                                        1.0f - 0.42f * dist
+                                    } else {
+                                        0.58f - 0.14f * (dist - 1f)
+                                    }
+                                    val alphaVal = if (dist <= 1f) {
+                                        1.0f - 0.66f * dist
+                                    } else {
+                                        0.34f - 0.24f * (dist - 1f)
+                                    }
+                                    scaleX = scale
+                                    scaleY = scale
+                                    alpha = alphaVal
                                 },
                                 textAlign = TextAlign.Center
                             )
@@ -404,11 +408,11 @@ fun WheelNumberPicker(
                         if (parsed == null || parsed !in range.first..manualInputMax) {
                             errorText = "Допустимо от ${range.first} до $manualInputMax"
                         } else {
-                            onValueChange(parsed)
+                            latestOnValueChange(parsed)
                             if (parsed in range) {
                                 scope.launch {
                                     val targetIdx = if (useCircular) {
-                                        val cur = listState.firstVisibleItemIndex
+                                        val cur = currentCenteredIndex()
                                         val base = cur - (cur % size)
                                         (base + (parsed - range.first)).coerceIn(0, totalItems - 1)
                                     } else {

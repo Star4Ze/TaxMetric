@@ -62,6 +62,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.backup.ParsedBackup
 import com.example.domain.TaxiCalculations
 import com.example.domain.ThemeMode
 import com.example.ui.MainViewModel
@@ -108,6 +109,12 @@ private val bottomNavItems = listOf(
     BottomNavItem(Routes.SETTINGS, "Настройки", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
 )
 
+private sealed interface PendingDbCreateAction {
+    data class WithFuel(val price: Double, val consumption: Double) : PendingDbCreateAction
+    data class FromJsonBackup(val parsed: ParsedBackup) : PendingDbCreateAction
+    data object FromCurrentData : PendingDbCreateAction
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -137,18 +144,15 @@ fun TaxiTrackerApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Collect only app-wide state at the root so tab-specific updates don't recompose the entire shell
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val loadedSettings by viewModel.loadedSettings.collectAsStateWithLifecycle()
     val nowClock by viewModel.nowClock.collectAsStateWithLifecycle()
-    val todayDate by viewModel.todayDate.collectAsStateWithLifecycle()
-    val homeUiState by viewModel.homeUiState.collectAsStateWithLifecycle()
-    val historyGroups by viewModel.historyGroups.collectAsStateWithLifecycle()
-    val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
-    val analyticsUiState by viewModel.analyticsUiState.collectAsStateWithLifecycle()
-    val dailyRevenueMap by viewModel.dailyRevenueMap.collectAsStateWithLifecycle()
-    val recentExpenseTitles by viewModel.recentExpenseTitles.collectAsStateWithLifecycle()
-    val fuelHistory by viewModel.fuelHistory.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    var pendingDbCreateAction by remember { mutableStateOf<PendingDbCreateAction?>(null) }
+    var pendingJsonBackup by remember { mutableStateOf<ParsedBackup?>(null) }
+    var isDbBusy by remember { mutableStateOf(false) }
 
     val effectiveSettings = loadedSettings ?: settings
     val isSystemDark = isSystemInDarkTheme()
@@ -176,7 +180,124 @@ fun TaxiTrackerApp(
         }
     }
 
-    // Storage Access Framework launchers for JSON backup export & import
+    // SAF launcher: Create a new linked SQLite .db file
+    val createDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val action = pendingDbCreateAction
+        pendingDbCreateAction = null
+        if (uri != null && action != null) {
+            scope.launch {
+                isDbBusy = true
+                try {
+                    when (action) {
+                        is PendingDbCreateAction.WithFuel -> {
+                            viewModel.createAndLinkDatabaseWithFuel(uri, action.price, action.consumption)
+                                .onSuccess { name ->
+                                    viewModel.showStatusMessage("База данных создана: $name")
+                                }
+                                .onFailure { err ->
+                                    viewModel.showStatusMessage(
+                                        err.message ?: "Не удалось создать файл базы данных"
+                                    )
+                                }
+                        }
+
+                        is PendingDbCreateAction.FromJsonBackup -> {
+                            viewModel.createAndLinkDatabaseFromParsedBackup(uri, action.parsed)
+                                .onSuccess { (name, count) ->
+                                    pendingJsonBackup = null
+                                    viewModel.showStatusMessage("Перенесено записей: $count в $name")
+                                }
+                                .onFailure { err ->
+                                    viewModel.showStatusMessage(
+                                        err.message ?: "Не удалось создать базу из резервной копии"
+                                    )
+                                }
+                        }
+
+                        is PendingDbCreateAction.FromCurrentData -> {
+                            viewModel.createAndLinkNewDatabaseFromCurrentData(uri)
+                                .onSuccess { name ->
+                                    viewModel.showStatusMessage("Создан новый файл базы: $name")
+                                }
+                                .onFailure { err ->
+                                    viewModel.showStatusMessage(
+                                        err.message ?: "Не удалось создать файл базы данных"
+                                    )
+                                }
+                        }
+                    }
+                } finally {
+                    isDbBusy = false
+                }
+            }
+        }
+    }
+
+    // SAF launcher: Open and link an existing SQLite .db file
+    val openDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isDbBusy = true
+                try {
+                    viewModel.openAndLinkExistingDatabase(uri)
+                        .onSuccess { (name, count) ->
+                            pendingJsonBackup = null
+                            viewModel.showStatusMessage("Подключена база $name (записей: $count)")
+                        }
+                        .onFailure { err ->
+                            viewModel.showStatusMessage(
+                                err.message ?: "Не удалось открыть файл базы данных"
+                            )
+                        }
+                } finally {
+                    isDbBusy = false
+                }
+            }
+        }
+    }
+
+    // SAF launcher: Pick a legacy JSON backup during onboarding (step 1 of 2 -> then create .db)
+    val onboardingJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isDbBusy = true
+                try {
+                    val readResult = withContext(Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { stream ->
+                                stream.bufferedReader(Charsets.UTF_8).readText()
+                            } ?: error("Не удалось прочитать выбранный файл")
+                        }
+                    }
+                    readResult.onSuccess { json ->
+                        viewModel.validateBackupJson(json)
+                            .onSuccess { parsed ->
+                                pendingJsonBackup = parsed
+                            }
+                            .onFailure { err ->
+                                viewModel.showStatusMessage(
+                                    err.message ?: "Ошибка проверки резервной копии JSON"
+                                )
+                            }
+                    }.onFailure { err ->
+                        viewModel.showStatusMessage(
+                            "Ошибка чтения файла: ${err.localizedMessage ?: "неизвестно"}"
+                        )
+                    }
+                } finally {
+                    isDbBusy = false
+                }
+            }
+        }
+    }
+
+    // Storage Access Framework launchers for JSON backup export & import (Settings)
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -254,7 +375,8 @@ fun TaxiTrackerApp(
             return@TaxiTrackerTheme
         }
 
-        if (!currentLoaded.isOnboardingCompleted) {
+        val needsSetup = !currentLoaded.isOnboardingCompleted || currentLoaded.linkedDbUri.isNullOrBlank()
+        if (needsSetup) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = colors.background,
@@ -262,11 +384,28 @@ fun TaxiTrackerApp(
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
             ) { innerPadding ->
                 OnboardingFuelScreen(
-                    onComplete = { price, consumption ->
-                        viewModel.completeOnboardingFuel(price, consumption)
+                    initialSettings = currentLoaded,
+                    pendingJsonBackup = pendingJsonBackup,
+                    isBusy = isDbBusy,
+                    onCreateNewDatabase = { price, consumption ->
+                        pendingDbCreateAction = PendingDbCreateAction.WithFuel(price, consumption)
+                        createDbLauncher.launch("taxi-tracker.db")
                     },
-                    onRestoreBackup = {
-                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    onOpenExistingDatabase = {
+                        openDbLauncher.launch(arrayOf("*/*"))
+                    },
+                    onPickJsonBackup = {
+                        onboardingJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onConfirmCreateDbFromJson = {
+                        val parsed = pendingJsonBackup
+                        if (parsed != null) {
+                            pendingDbCreateAction = PendingDbCreateAction.FromJsonBackup(parsed)
+                            createDbLauncher.launch("taxi-tracker.db")
+                        }
+                    },
+                    onCancelPendingJson = {
+                        pendingJsonBackup = null
                     },
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -343,10 +482,10 @@ fun TaxiTrackerApp(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     composable(Routes.HOME) {
+                        val homeUiState by viewModel.homeUiState.collectAsStateWithLifecycle()
                         HomeScreen(
                             uiState = homeUiState,
                             onOpenAnalytics = { navigateToTab(Routes.ANALYTICS) },
-                            onOpenHistory = { navigateToTab(Routes.HISTORY) },
                             onOpenGoals = { showGoalsSheet = true },
                             onAddEntry = { navController.navigate(Routes.editorRoute()) },
                             modifier = Modifier.statusBarsPadding()
@@ -354,6 +493,9 @@ fun TaxiTrackerApp(
                     }
 
                     composable(Routes.ANALYTICS) {
+                        val analyticsUiState by viewModel.analyticsUiState.collectAsStateWithLifecycle()
+                        val dailyRevenueMap by viewModel.dailyRevenueMap.collectAsStateWithLifecycle()
+                        val todayDate by viewModel.todayDate.collectAsStateWithLifecycle()
                         AnalyticsScreen(
                             uiState = analyticsUiState,
                             dailyRevenueMap = dailyRevenueMap,
@@ -367,6 +509,10 @@ fun TaxiTrackerApp(
                     }
 
                     composable(Routes.HISTORY) {
+                        val historyGroups by viewModel.historyGroups.collectAsStateWithLifecycle()
+                        val dailyRevenueMap by viewModel.dailyRevenueMap.collectAsStateWithLifecycle()
+                        val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
+                        val todayDate by viewModel.todayDate.collectAsStateWithLifecycle()
                         HistoryScreen(
                             groups = historyGroups,
                             dailyRevenueMap = dailyRevenueMap,
@@ -382,14 +528,25 @@ fun TaxiTrackerApp(
                     }
 
                     composable(Routes.SETTINGS) {
+                        val fuelHistory by viewModel.fuelHistory.collectAsStateWithLifecycle()
+                        val dbSyncError by viewModel.dbSyncError.collectAsStateWithLifecycle()
                         SettingsScreen(
                             settings = settings,
                             fuelHistory = fuelHistory,
+                            dbSyncError = dbSyncError,
                             onSaveFuelSettings = { price, cons -> viewModel.updateFuelSettings(price, cons) },
                             onOpenGoals = { showGoalsSheet = true },
                             onSelectThemeMode = { viewModel.updateThemeMode(it) },
                             onUpdateNightSchedule = { start, end -> viewModel.updateNightSchedule(start, end) },
                             onSelectFirstDayOfWeek = { viewModel.updateFirstDayOfWeek(it) },
+                            onCreateNewDatabase = {
+                                pendingDbCreateAction = PendingDbCreateAction.FromCurrentData
+                                createDbLauncher.launch("taxi-tracker.db")
+                            },
+                            onOpenExistingDatabase = {
+                                openDbLauncher.launch(arrayOf("*/*"))
+                            },
+                            onSyncDatabaseNow = { viewModel.syncLinkedDatabaseNow() },
                             onExportBackup = {
                                 val dateStr = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
                                 exportLauncher.launch("taxi-tracker-backup-$dateStr.json")
@@ -410,6 +567,7 @@ fun TaxiTrackerApp(
                             }
                         )
                     ) { entry ->
+                        val recentExpenseTitles by viewModel.recentExpenseTitles.collectAsStateWithLifecycle()
                         val argId = entry.arguments?.getLong("entryId") ?: -1L
                         EntryEditorScreen(
                             editingEntryId = if (argId > 0L) argId else null,
@@ -434,6 +592,7 @@ fun TaxiTrackerApp(
         }
 
         if (showGoalsSheet) {
+            val homeUiState by viewModel.homeUiState.collectAsStateWithLifecycle()
             GoalsBottomSheet(
                 goalProgresses = homeUiState.allGoalProgresses,
                 goalRecommendations = homeUiState.goalRecommendations,

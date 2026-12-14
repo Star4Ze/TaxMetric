@@ -32,6 +32,9 @@ class SettingsDataStore(context: Context) {
         val FUEL_PRICE = doublePreferencesKey("fuel_price")
         val FUEL_CONSUMPTION = doublePreferencesKey("fuel_consumption")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val LINKED_DB_URI = stringPreferencesKey("linked_db_uri")
+        val LINKED_DB_DISPLAY_NAME = stringPreferencesKey("linked_db_display_name")
+        val LAST_DB_SYNC_AT = longPreferencesKey("last_db_sync_at")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val NIGHT_START_MIN = intPreferencesKey("night_start_min")
         val NIGHT_END_MIN = intPreferencesKey("night_end_min")
@@ -56,6 +59,9 @@ class SettingsDataStore(context: Context) {
             fuelPrice = prefs[Keys.FUEL_PRICE] ?: defaults.fuelPrice,
             fuelConsumption = prefs[Keys.FUEL_CONSUMPTION] ?: defaults.fuelConsumption,
             isOnboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            linkedDbUri = prefs[Keys.LINKED_DB_URI],
+            linkedDbDisplayName = prefs[Keys.LINKED_DB_DISPLAY_NAME],
+            lastDbSyncAt = prefs[Keys.LAST_DB_SYNC_AT],
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: defaults.themeMode,
             nightStartMinuteOfDay = prefs[Keys.NIGHT_START_MIN] ?: defaults.nightStartMinuteOfDay,
@@ -101,6 +107,21 @@ class SettingsDataStore(context: Context) {
             prefs[Keys.FUEL_PRICE] = price.coerceAtLeast(0.0)
             prefs[Keys.FUEL_CONSUMPTION] = consumption.coerceAtLeast(0.0)
             prefs[Keys.ONBOARDING_COMPLETED] = true
+        }
+    }
+
+    suspend fun updateLinkedDatabaseFile(uriString: String, displayName: String, syncedAt: Long) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LINKED_DB_URI] = uriString
+            prefs[Keys.LINKED_DB_DISPLAY_NAME] = displayName
+            prefs[Keys.LAST_DB_SYNC_AT] = syncedAt
+            prefs[Keys.ONBOARDING_COMPLETED] = true
+        }
+    }
+
+    suspend fun updateLastDbSyncAt(syncedAt: Long) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_DB_SYNC_AT] = syncedAt
         }
     }
 

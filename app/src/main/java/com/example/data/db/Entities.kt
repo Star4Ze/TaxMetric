@@ -6,9 +6,15 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import com.example.domain.AppSettings
 import com.example.domain.ExtraExpenseData
 import com.example.domain.FuelSettingHistoryItem
+import com.example.domain.GoalBasis
+import com.example.domain.GoalConfig
+import com.example.domain.GoalPeriod
+import com.example.domain.ThemeMode
 import com.example.domain.WorkEntryData
+import java.time.DayOfWeek
 
 @Entity(
     tableName = "work_entries",
@@ -59,6 +65,26 @@ data class FuelHistoryEntity(
     val changedAt: Long,
     val fuelPrice: Double,
     val fuelConsumption: Double
+)
+
+@Entity(tableName = "app_settings")
+data class AppSettingsEntity(
+    @PrimaryKey val id: Int = 1,
+    val fuelPrice: Double,
+    val fuelConsumption: Double,
+    val themeMode: String,
+    val nightStartMinuteOfDay: Int,
+    val nightEndMinuteOfDay: Int,
+    val firstDayOfWeek: Int,
+    val dayGoalEnabled: Boolean,
+    val dayGoalAmountKopecks: Long,
+    val dayGoalBasis: String,
+    val weekGoalEnabled: Boolean,
+    val weekGoalAmountKopecks: Long,
+    val weekGoalBasis: String,
+    val monthGoalEnabled: Boolean,
+    val monthGoalAmountKopecks: Long,
+    val monthGoalBasis: String
 )
 
 data class WorkEntryWithExpenses(
@@ -118,3 +144,54 @@ fun WorkEntryData.toEntity(): WorkEntryEntity = WorkEntryEntity(
     createdAt = createdAt,
     updatedAt = updatedAt
 )
+
+fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
+    id = 1,
+    fuelPrice = fuelPrice,
+    fuelConsumption = fuelConsumption,
+    themeMode = themeMode.name,
+    nightStartMinuteOfDay = nightStartMinuteOfDay,
+    nightEndMinuteOfDay = nightEndMinuteOfDay,
+    firstDayOfWeek = firstDayOfWeek.value,
+    dayGoalEnabled = dayGoal.enabled,
+    dayGoalAmountKopecks = dayGoal.amountKopecks,
+    dayGoalBasis = dayGoal.basis.name,
+    weekGoalEnabled = weekGoal.enabled,
+    weekGoalAmountKopecks = weekGoal.amountKopecks,
+    weekGoalBasis = weekGoal.basis.name,
+    monthGoalEnabled = monthGoal.enabled,
+    monthGoalAmountKopecks = monthGoal.amountKopecks,
+    monthGoalBasis = monthGoal.basis.name
+)
+
+fun AppSettingsEntity.toDomain(): AppSettings {
+    val defaults = AppSettings()
+    return AppSettings(
+        fuelPrice = fuelPrice,
+        fuelConsumption = fuelConsumption,
+        isOnboardingCompleted = true,
+        themeMode = runCatching { ThemeMode.valueOf(themeMode) }.getOrNull() ?: defaults.themeMode,
+        nightStartMinuteOfDay = nightStartMinuteOfDay.coerceIn(0, 1439),
+        nightEndMinuteOfDay = nightEndMinuteOfDay.coerceIn(0, 1439),
+        firstDayOfWeek = runCatching { DayOfWeek.of(firstDayOfWeek) }.getOrNull() ?: defaults.firstDayOfWeek,
+        dayGoal = GoalConfig(
+            period = GoalPeriod.DAY,
+            enabled = dayGoalEnabled,
+            amountKopecks = dayGoalAmountKopecks.coerceAtLeast(0L),
+            basis = runCatching { GoalBasis.valueOf(dayGoalBasis) }.getOrNull() ?: defaults.dayGoal.basis
+        ),
+        weekGoal = GoalConfig(
+            period = GoalPeriod.WEEK,
+            enabled = weekGoalEnabled,
+            amountKopecks = weekGoalAmountKopecks.coerceAtLeast(0L),
+            basis = runCatching { GoalBasis.valueOf(weekGoalBasis) }.getOrNull() ?: defaults.weekGoal.basis
+        ),
+        monthGoal = GoalConfig(
+            period = GoalPeriod.MONTH,
+            enabled = monthGoalEnabled,
+            amountKopecks = monthGoalAmountKopecks.coerceAtLeast(0L),
+            basis = runCatching { GoalBasis.valueOf(monthGoalBasis) }.getOrNull() ?: defaults.monthGoal.basis
+        )
+    )
+}
+

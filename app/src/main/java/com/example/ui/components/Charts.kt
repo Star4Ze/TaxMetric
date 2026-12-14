@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,25 +54,27 @@ import java.time.LocalDate
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-data class MiniDayBarItem(
-    val date: LocalDate,
+data class MiniBarItem(
+    val label: String,
     val revenueKopecks: Long,
-    val isToday: Boolean
+    val isCurrent: Boolean
 )
 
 /**
- * Мини-график последних 7 дней на Главной (в стиле Яндекс Про).
+ * Мини-график на Главной (в стиле Яндекс Про):
+ * подстраивается под выбранный период — дни, недели (диапазон чисел) или месяцы.
  */
 @Composable
-fun MiniSevenDayBarChart(
-    items: List<MiniDayBarItem>,
+fun MiniPeriodBarChart(
+    items: List<MiniBarItem>,
     modifier: Modifier = Modifier
 ) {
     val colors = TaxiTheme.colors
     val maxVal = remember(items) { max(items.maxOfOrNull { it.revenueKopecks } ?: 0L, 1L) }
+    val hasWideLabels = remember(items) { items.any { it.label.length >= 4 } }
 
     Column(
-        modifier = modifier,
+        modifier = modifier.testTag("home_mini_bar_chart"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Canvas(
@@ -85,14 +85,14 @@ fun MiniSevenDayBarChart(
             if (items.isEmpty()) return@Canvas
             val count = items.size
             val slotWidth = size.width / count
-            val barWidth = (slotWidth * 0.46f).coerceAtMost(10.dp.toPx()).coerceAtLeast(4.dp.toPx())
+            val barWidth = (slotWidth * 0.46f).coerceAtMost(12.dp.toPx()).coerceAtLeast(4.dp.toPx())
             val zeroHeight = 2.dp.toPx()
             val minNonZeroHeight = 6.dp.toPx()
 
             items.forEachIndexed { index, item ->
                 val centerX = slotWidth * index + slotWidth / 2f
                 val left = centerX - barWidth / 2f
-                val barColor = if (item.isToday) colors.accentBlue else colors.inactiveBar
+                val barColor = if (item.isCurrent) colors.accentBlue else colors.inactiveBar
 
                 if (item.revenueKopecks <= 0L) {
                     drawRoundRect(
@@ -122,13 +122,16 @@ fun MiniSevenDayBarChart(
         ) {
             items.forEach { item ->
                 Text(
-                    text = item.date.dayOfMonth.toString(),
+                    text = item.label,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = if (item.isToday) FontWeight.Bold else FontWeight.Normal
+                        fontSize = if (hasWideLabels) 9.sp else 10.sp,
+                        letterSpacing = if (hasWideLabels) (-0.3).sp else 0.sp,
+                        fontWeight = if (item.isCurrent) FontWeight.Bold else FontWeight.Normal
                     ),
-                    color = if (item.isToday) colors.accentBlue else colors.secondaryText,
+                    color = if (item.isCurrent) colors.accentBlue else colors.secondaryText,
                     textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -248,7 +251,8 @@ fun ComparisonBarChart(
 }
 
 /**
- * Тепловая карта «день недели × час суток (0–23)» по ₽/час на Canvas с выбором ячейки.
+ * Вертикальная тепловая карта «час суток (00–23) × день недели (Пн–Вс)» по ₽/час на Canvas.
+ * Все 7 дней и все 24 часа видны целиком без горизонтальной прокрутки.
  */
 @Composable
 fun HourlyHeatmapChart(
@@ -265,139 +269,133 @@ fun HourlyHeatmapChart(
     val maxRate = remember(rates) { rates.maxOrNull() ?: 1L }
 
     var selectedCell by remember { mutableStateOf<HeatmapCell?>(null) }
-    val hScrollState = rememberScrollState()
+
+    val rowHeightDp = 18.dp
+    val gapDp = 3.dp
+    val gridHeightDp = (rowHeightDp + gapDp) * 24 - gapDp
+    val hourLabelWidthDp = 28.dp
 
     Column(modifier = modifier.fillMaxWidth()) {
+        // Top weekday column headers (Пн..Вс)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = hourLabelWidthDp + 4.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(gapDp)
+        ) {
+            orderedDays.forEach { dow ->
+                Text(
+                    text = Formatters.shortWeekday(dow),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.secondaryText,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 24 vertical rows (00..23) × 7 full-width weekday columns
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
-            // Fixed weekday labels column
+            // Left column: hour labels 00..23
             Column(
                 modifier = Modifier
-                    .width(30.dp)
-                    .padding(top = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .width(hourLabelWidthDp)
+                    .padding(end = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(gapDp)
             ) {
-                orderedDays.forEach { dow ->
+                for (hour in 0..23) {
                     Box(
-                        modifier = Modifier.height(22.dp),
-                        contentAlignment = Alignment.CenterStart
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(rowHeightDp),
+                        contentAlignment = Alignment.CenterEnd
                     ) {
                         Text(
-                            text = Formatters.shortWeekday(dow),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.secondaryText
+                            text = if (hour < 10) "0$hour" else "$hour",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = if (hour % 6 == 0) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = if (hour % 6 == 0) colors.primaryText.copy(alpha = 0.78f) else colors.secondaryText
                         )
                     }
                 }
             }
 
-            // Horizontally scrollable 24-hour grid
-            Column(
+            // Full-width Canvas: 7 columns (weekdays) × 24 rows (hours 0..23)
+            Canvas(
                 modifier = Modifier
                     .weight(1f)
-                    .horizontalScroll(hScrollState)
-            ) {
-                val cellSizeDp = 22.dp
-                val gapDp = 4.dp
-                val gridWidthDp = (cellSizeDp + gapDp) * 24 - gapDp
-                val gridHeightDp = (cellSizeDp + gapDp) * 7 - gapDp
-
-                // Hour header labels
-                Row(
-                    modifier = Modifier
-                        .width(gridWidthDp)
-                        .height(18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(gapDp)
-                ) {
-                    for (hour in 0..23) {
-                        Box(
-                            modifier = Modifier.width(cellSizeDp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (hour % 2 == 0) {
-                                Text(
-                                    text = hour.toString(),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = colors.secondaryText
-                                )
-                            }
+                    .height(gridHeightDp)
+                    .pointerInput(orderedDays, cellMap) {
+                        detectTapGestures { offset ->
+                            val stepX = size.width / 7f
+                            val stepY = size.height / 24f
+                            val col = (offset.x / stepX).toInt().coerceIn(0, 6)
+                            val row = (offset.y / stepY).toInt().coerceIn(0, 23)
+                            val dow = orderedDays[col]
+                            selectedCell = cellMap[dow to row]
                         }
                     }
-                }
+                    .testTag("hourly_heatmap_canvas")
+            ) {
+                val gapPx = gapDp.toPx()
+                val cellW = (size.width - gapPx * 6) / 7f
+                val cellH = (size.height - gapPx * 23) / 24f
+                val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                val dotRadius = 1.8.dp.toPx()
+                val dotInset = 4.dp.toPx()
+                val strokeWidth = 2.dp.toPx()
 
-                Spacer(modifier = Modifier.height(2.dp))
+                for (hour in 0..23) {
+                    val top = hour * (cellH + gapPx)
+                    orderedDays.forEachIndexed { col, dow ->
+                        val cell = cellMap[dow to hour]
+                        val left = col * (cellW + gapPx)
+                        val rate = cell?.revenuePerHourKopecks
 
-                Canvas(
-                    modifier = Modifier
-                        .width(gridWidthDp)
-                        .height(gridHeightDp)
-                        .pointerInput(orderedDays, cellMap) {
-                            detectTapGestures { offset ->
-                                val stepX = size.width / 24f
-                                val stepY = size.height / 7f
-                                val col = (offset.x / stepX).toInt().coerceIn(0, 23)
-                                val row = (offset.y / stepY).toInt().coerceIn(0, 6)
-                                val dow = orderedDays[row]
-                                selectedCell = cellMap[dow to col]
-                            }
-                        }
-                        .testTag("hourly_heatmap_canvas")
-                ) {
-                    val gapPx = gapDp.toPx()
-                    val cellW = (size.width - gapPx * 23) / 24f
-                    val cellH = (size.height - gapPx * 6) / 7f
-                    val corner = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-
-                    orderedDays.forEachIndexed { row, dow ->
-                        for (hour in 0..23) {
-                            val cell = cellMap[dow to hour]
-                            val left = hour * (cellW + gapPx)
-                            val top = row * (cellH + gapPx)
-                            val rate = cell?.revenuePerHourKopecks
-
-                            val fillColor: Color = if (rate == null || rate <= 0L) {
-                                colors.cardTonal
+                        val fillColor: Color = if (rate == null || rate <= 0L) {
+                            colors.cardTonal
+                        } else {
+                            val normalized = if (maxRate > minRate) {
+                                ((rate - minRate).toFloat() / (maxRate - minRate).toFloat()).coerceIn(0f, 1f)
                             } else {
-                                val normalized = if (maxRate > minRate) {
-                                    ((rate - minRate).toFloat() / (maxRate - minRate).toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    0.75f
-                                }
-                                val baseAlpha = 0.22f + normalized * 0.78f
-                                val finalAlpha = if (cell.isUnreliable) baseAlpha * 0.45f else baseAlpha
-                                colors.accentBlue.copy(alpha = finalAlpha)
+                                0.75f
                             }
+                            val baseAlpha = 0.22f + normalized * 0.78f
+                            val finalAlpha = if (cell.isUnreliable) baseAlpha * 0.45f else baseAlpha
+                            colors.accentBlue.copy(alpha = finalAlpha)
+                        }
 
+                        drawRoundRect(
+                            color = fillColor,
+                            topLeft = Offset(left, top),
+                            size = Size(cellW, cellH),
+                            cornerRadius = corner
+                        )
+
+                        if (cell != null && cell.isUnreliable) {
+                            drawCircle(
+                                color = colors.secondaryText.copy(alpha = 0.55f),
+                                radius = dotRadius,
+                                center = Offset(left + cellW - dotInset, top + dotInset)
+                            )
+                        }
+
+                        if (selectedCell != null &&
+                            selectedCell?.dayOfWeek == dow &&
+                            selectedCell?.hourOfDay == hour
+                        ) {
                             drawRoundRect(
-                                color = fillColor,
+                                color = colors.primaryText,
                                 topLeft = Offset(left, top),
                                 size = Size(cellW, cellH),
-                                cornerRadius = corner
+                                cornerRadius = corner,
+                                style = Stroke(width = strokeWidth)
                             )
-
-                            if (cell != null && cell.isUnreliable) {
-                                // Subtle small dot marking < 1 hour data
-                                drawCircle(
-                                    color = colors.secondaryText.copy(alpha = 0.55f),
-                                    radius = 1.8.dp.toPx(),
-                                    center = Offset(left + cellW - 4.dp.toPx(), top + 4.dp.toPx())
-                                )
-                            }
-
-                            if (selectedCell != null &&
-                                selectedCell?.dayOfWeek == dow &&
-                                selectedCell?.hourOfDay == hour
-                            ) {
-                                drawRoundRect(
-                                    color = colors.primaryText,
-                                    topLeft = Offset(left, top),
-                                    size = Size(cellW, cellH),
-                                    cornerRadius = corner,
-                                    style = Stroke(width = 2.dp.toPx())
-                                )
-                            }
                         }
                     }
                 }

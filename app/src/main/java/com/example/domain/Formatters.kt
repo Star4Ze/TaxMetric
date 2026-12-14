@@ -5,6 +5,7 @@ import java.text.DecimalFormatSymbols
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.Month
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -22,9 +23,13 @@ object Formatters {
         decimalSeparator = ','
     }
 
-    private fun intFormat(): DecimalFormat = DecimalFormat("#,##0", intSymbols)
-    private fun decimal2Format(): DecimalFormat = DecimalFormat("#,##0.00", intSymbols)
-    private fun decimal1Format(): DecimalFormat = DecimalFormat("#,##0.#", intSymbols)
+    private val intFormatLocal = ThreadLocal.withInitial { DecimalFormat("#,##0", intSymbols) }
+    private val decimal2FormatLocal = ThreadLocal.withInitial { DecimalFormat("#,##0.00", intSymbols) }
+    private val decimal1FormatLocal = ThreadLocal.withInitial { DecimalFormat("#,##0.#", intSymbols) }
+
+    private fun intFormat(): DecimalFormat = intFormatLocal.get()!!
+    private fun decimal2Format(): DecimalFormat = decimal2FormatLocal.get()!!
+    private fun decimal1Format(): DecimalFormat = decimal1FormatLocal.get()!!
 
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", RU_LOCALE)
     private val dayMonthGenitiveFormatter = DateTimeFormatter.ofPattern("d MMMM", RU_LOCALE)
@@ -178,6 +183,21 @@ object Formatters {
         return ym.month.getDisplayName(TextStyle.SHORT_STANDALONE, RU_LOCALE)
             .replace(".", "")
             .replaceFirstChar { it.uppercase(RU_LOCALE) }
+    }
+
+    fun formatMonthShort3(ym: YearMonth): String = when (ym.month) {
+        Month.JANUARY -> "Янв"
+        Month.FEBRUARY -> "Фев"
+        Month.MARCH -> "Мар"
+        Month.APRIL -> "Апр"
+        Month.MAY -> "Май"
+        Month.JUNE -> "Июн"
+        Month.JULY -> "Июл"
+        Month.AUGUST -> "Авг"
+        Month.SEPTEMBER -> "Сен"
+        Month.OCTOBER -> "Окт"
+        Month.NOVEMBER -> "Ноя"
+        Month.DECEMBER -> "Дек"
     }
 
     fun formatMonthFullTitle(ym: YearMonth, currentYear: Int): String {

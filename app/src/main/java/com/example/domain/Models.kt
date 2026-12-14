@@ -69,6 +69,9 @@ data class AppSettings(
     val fuelPrice: Double = 60.0,
     val fuelConsumption: Double = 9.5,
     val isOnboardingCompleted: Boolean = false,
+    val linkedDbUri: String? = null,
+    val linkedDbDisplayName: String? = null,
+    val lastDbSyncAt: Long? = null,
     val themeMode: ThemeMode = ThemeMode.AUTO_TIME,
     val nightStartMinuteOfDay: Int = 16 * 60, // 16:00
     val nightEndMinuteOfDay: Int = 7 * 60,    // 07:00
@@ -162,3 +165,17 @@ data class GoalProgress(
     val percentInt: Int,
     val estimatedHoursLeft: Double?
 )
+
+/**
+ * Пропорциональная часть смены, приходящаяся на конкретную календарную дату.
+ * Для обычной смены внутри одного дня — это одна запись без дробления.
+ * Для смены через полночь (например, 14:00 вчера – 02:00 сегодня) — 2 части (10 ч вчера и 2 ч сегодня).
+ */
+data class DailyWorkSlice(
+    val date: LocalDate,
+    val originalEntryId: Long,
+    val isSplitAcrossDays: Boolean,
+    val originalDurationMin: Int,
+    val entry: WorkEntryData
+)
+

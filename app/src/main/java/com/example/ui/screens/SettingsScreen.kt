@@ -21,10 +21,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -72,11 +78,15 @@ import java.time.ZoneId
 fun SettingsScreen(
     settings: AppSettings,
     fuelHistory: List<FuelSettingHistoryItem>,
+    dbSyncError: String?,
     onSaveFuelSettings: (Double, Double) -> Unit,
     onOpenGoals: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onUpdateNightSchedule: (Int, Int) -> Unit,
     onSelectFirstDayOfWeek: (DayOfWeek) -> Unit,
+    onCreateNewDatabase: () -> Unit,
+    onOpenExistingDatabase: () -> Unit,
+    onSyncDatabaseNow: () -> Unit,
     onExportBackup: () -> Unit,
     onRequestImportBackup: () -> Unit,
     modifier: Modifier = Modifier
@@ -97,6 +107,7 @@ fun SettingsScreen(
     var pickingNightEnd by remember { mutableStateOf(false) }
     var showFirstDaySheet by remember { mutableStateOf(false) }
     var showImportWarning by remember { mutableStateOf(false) }
+    var showOpenDbWarning by remember { mutableStateOf(false) }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = colors.accentBlue,
@@ -112,7 +123,7 @@ fun SettingsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "header") {
             Text(
                 text = stringResource(R.string.settings_title),
                 style = MaterialTheme.typography.headlineLarge,
@@ -122,7 +133,7 @@ fun SettingsScreen(
         }
 
         // 1. Топливо
-        item {
+        item(key = "fuel") {
             TaxiCard {
                 Text(
                     text = stringResource(R.string.settings_fuel_title),
@@ -271,7 +282,7 @@ fun SettingsScreen(
         }
 
         // 2. Цели
-        item {
+        item(key = "goals") {
             val activeCount = settings.activeGoals().size
             TaxiCard(
                 onClick = onOpenGoals,
@@ -314,7 +325,7 @@ fun SettingsScreen(
         }
 
         // 3. Тема (все 4 режима + настройка часов для Авто)
-        item {
+        item(key = "theme") {
             TaxiCard {
                 Text(
                     text = stringResource(R.string.settings_theme_title),
@@ -385,8 +396,182 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Резервная копия (JSON через SAF)
-        item {
+        // 4. Файл базы данных (.db)
+        item(key = "database_file") {
+            val zoneId = remember { ZoneId.systemDefault() }
+            TaxiCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Storage,
+                        contentDescription = null,
+                        tint = colors.accentBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Файл базы данных (.db)",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.primaryText
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Все смены, расходы и настройки автоматически сохраняются в привязанный файл базы данных.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.secondaryText
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.cardTonal)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Текущий файл",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.secondaryText
+                            )
+                            Text(
+                                text = settings.linkedDbDisplayName ?: "Не привязана",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.primaryText
+                            )
+                        }
+                        if (!settings.linkedDbUri.isNullOrBlank()) {
+                            Surface(
+                                onClick = onSyncDatabaseNow,
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.cardSurface,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("settings_sync_db_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = "Синхронизировать базу данных",
+                                        tint = colors.accentBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (dbSyncError != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = colors.trendNegative,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = dbSyncError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.trendNegative
+                            )
+                        }
+                    } else if (!settings.linkedDbUri.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = colors.trendPositive,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            val syncText = settings.lastDbSyncAt?.let { ts ->
+                                "Автосохранение активно · ${Formatters.formatDateTime(ts, zoneId)}"
+                            } ?: "Автосохранение активно"
+                            Text(
+                                text = syncText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryText
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Surface(
+                    onClick = onCreateNewDatabase,
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.cardTonal,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("settings_create_db_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = colors.accentBlue
+                        )
+                        Text(
+                            text = "Создать новый файл базы (.db)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.primaryText
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Surface(
+                    onClick = { showOpenDbWarning = true },
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.cardTonal,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("settings_open_db_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = colors.primaryText
+                        )
+                        Text(
+                            text = "Открыть другой файл базы (.db)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.primaryText
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Резервная копия (JSON через SAF)
+        item(key = "backup_json") {
             TaxiCard {
                 Text(
                     text = stringResource(R.string.settings_backup_title),
@@ -395,7 +580,7 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Данные хранятся только на этом устройстве. Сохраняйте резервную копию в файл JSON.",
+                    text = "Дополнительный экспорт и импорт в формате JSON.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.secondaryText
                 )
@@ -459,8 +644,8 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Первый день недели
-        item {
+        // 6. Первый день недели
+        item(key = "first_day") {
             TaxiCard(
                 onClick = { showFirstDaySheet = true },
                 modifier = Modifier.testTag("settings_first_day_card")
@@ -491,8 +676,8 @@ fun SettingsScreen(
             }
         }
 
-        // 6. О приложении
-        item {
+        // 7. О приложении
+        item(key = "about") {
             TaxiCard {
                 Text(
                     text = stringResource(R.string.settings_about_title),
@@ -514,7 +699,7 @@ fun SettingsScreen(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        item(key = "bottom_spacer") { Spacer(modifier = Modifier.height(12.dp)) }
     }
 
     // TimePicker dialogs for night start / end
@@ -629,10 +814,10 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showImportWarning = false },
             containerColor = colors.cardSurface,
-            title = { Text("Восстановить из файла?", color = colors.primaryText) },
+            title = { Text("Восстановить из JSON?", color = colors.primaryText) },
             text = {
                 Text(
-                    text = "Текущие записи, доп. расходы, цели и настройки будут полностью заменены данными из выбранного файла. При ошибке формата текущие данные останутся без изменений.",
+                    text = "Текущие записи, доп. расходы, цели и настройки будут полностью заменены данными из выбранного JSON-файла и сохранены в текущую базу данных.",
                     color = colors.secondaryText
                 )
             },
@@ -648,6 +833,35 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showImportWarning = false }) {
+                    Text("Отмена", color = colors.secondaryText)
+                }
+            }
+        )
+    }
+
+    if (showOpenDbWarning) {
+        AlertDialog(
+            onDismissRequest = { showOpenDbWarning = false },
+            containerColor = colors.cardSurface,
+            title = { Text("Открыть другой файл базы?", color = colors.primaryText) },
+            text = {
+                Text(
+                    text = "Приложение переключится на выбранный файл .db. Текущие данные на экране заменятся содержимым нового файла (прежний файл .db останется на устройстве).",
+                    color = colors.secondaryText
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showOpenDbWarning = false
+                        onOpenExistingDatabase()
+                    }
+                ) {
+                    Text("Выбрать .db", color = colors.accentBlue, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOpenDbWarning = false }) {
                     Text("Отмена", color = colors.secondaryText)
                 }
             }
