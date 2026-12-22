@@ -68,6 +68,11 @@ data class FuelSettingHistoryItem(
 data class AppSettings(
     val fuelPrice: Double = 60.0,
     val fuelConsumption: Double = 9.5,
+    val autoFuelCalculationEnabled: Boolean = true,
+    val dailyMandatoryPaymentEnabled: Boolean = false,
+    val dailyMandatoryPaymentKopecks: Long = 0L,
+    val dailyMandatoryPaymentTitle: String = "Аренда",
+    val dailyMandatoryPaymentStartEpochDay: Long? = null,
     val isOnboardingCompleted: Boolean = false,
     val linkedDbUri: String? = null,
     val linkedDbDisplayName: String? = null,
@@ -87,6 +92,9 @@ data class AppSettings(
     }
 
     fun activeGoals(): List<GoalConfig> = listOf(dayGoal, weekGoal, monthGoal).filter { it.enabled && it.amountKopecks > 0L }
+
+    val effectiveMandatoryPaymentTitle: String
+        get() = dailyMandatoryPaymentTitle.trim().ifEmpty { "Обязательный платёж" }
 }
 
 enum class AnalyticsGranularity(val titleRu: String) {
@@ -101,6 +109,9 @@ data class PeriodMetrics(
     val tipsKopecks: Long = 0L,
     val revenueKopecks: Long = 0L,
     val fuelCostKopecks: Long = 0L,
+    val mandatoryPaymentKopecks: Long = 0L,
+    val mandatoryPaymentDays: Int = 0,
+    val mandatoryPaymentTitle: String = "Аренда",
     val extraExpensesKopecks: Long = 0L,
     val totalExpensesKopecks: Long = 0L,
     val netIncomeKopecks: Long = 0L,
@@ -178,4 +189,15 @@ data class DailyWorkSlice(
     val originalDurationMin: Int,
     val entry: WorkEntryData
 )
+
+data class OnboardingSetupConfig(
+    val autoFuelCalculationEnabled: Boolean,
+    val fuelPrice: Double? = null,
+    val fuelConsumption: Double? = null,
+    val dailyMandatoryPaymentEnabled: Boolean = false,
+    val dailyMandatoryPaymentKopecks: Long = 0L,
+    val dailyMandatoryPaymentTitle: String = "Аренда",
+    val dailyMandatoryPaymentStartEpochDay: Long? = null
+)
+
 

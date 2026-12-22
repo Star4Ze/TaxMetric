@@ -256,8 +256,15 @@ fun HomeScreen(
                         }
                     )
                     Spacer(modifier = Modifier.height(6.dp))
+                    val expenseParts = buildList {
+                        add("Топливо ${Formatters.formatMoney(displayedMetrics.fuelCostKopecks)}")
+                        if (displayedMetrics.mandatoryPaymentKopecks > 0L) {
+                            add("${displayedMetrics.mandatoryPaymentTitle} ${Formatters.formatMoney(displayedMetrics.mandatoryPaymentKopecks)}")
+                        }
+                        add("Другие расходы ${Formatters.formatMoney(displayedMetrics.extraExpensesKopecks)}")
+                    }
                     Text(
-                        text = "Топливо ${Formatters.formatMoney(displayedMetrics.fuelCostKopecks)} · Другие расходы ${Formatters.formatMoney(displayedMetrics.extraExpensesKopecks)}",
+                        text = expenseParts.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.secondaryText
                     )
@@ -451,7 +458,9 @@ fun HomeScreen(
                                 Text(
                                     text = Formatters.formatMileage(displayedMetrics.mileageKm),
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.primaryText
+                                    color = colors.primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "Пробег",
@@ -480,7 +489,9 @@ fun HomeScreen(
                                 Text(
                                     text = Formatters.formatDuration(displayedMetrics.durationMin),
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.primaryText
+                                    color = colors.primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "Время",

@@ -32,7 +32,12 @@ data class BackupSettings(
     val nightStartMinuteOfDay: Int,
     val nightEndMinuteOfDay: Int,
     val firstDayOfWeek: Int,
-    val goals: List<BackupGoal>
+    val goals: List<BackupGoal>,
+    val autoFuelCalculationEnabled: Boolean = true,
+    val dailyMandatoryPaymentEnabled: Boolean = false,
+    val dailyMandatoryPaymentKopecks: Long = 0L,
+    val dailyMandatoryPaymentTitle: String = "Аренда",
+    val dailyMandatoryPaymentStartEpochDay: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -114,7 +119,12 @@ object BackupSerializer {
                         amountKopecks = it.amountKopecks,
                         basis = it.basis.name
                     )
-                }
+                },
+                autoFuelCalculationEnabled = settings.autoFuelCalculationEnabled,
+                dailyMandatoryPaymentEnabled = settings.dailyMandatoryPaymentEnabled,
+                dailyMandatoryPaymentKopecks = settings.dailyMandatoryPaymentKopecks,
+                dailyMandatoryPaymentTitle = settings.dailyMandatoryPaymentTitle,
+                dailyMandatoryPaymentStartEpochDay = settings.dailyMandatoryPaymentStartEpochDay
             ),
             entries = entries.map { e ->
                 BackupEntry(
@@ -206,6 +216,11 @@ object BackupSerializer {
         val settings = AppSettings(
             fuelPrice = bs.fuelPrice,
             fuelConsumption = bs.fuelConsumption,
+            autoFuelCalculationEnabled = bs.autoFuelCalculationEnabled,
+            dailyMandatoryPaymentEnabled = bs.dailyMandatoryPaymentEnabled,
+            dailyMandatoryPaymentKopecks = bs.dailyMandatoryPaymentKopecks.coerceAtLeast(0L),
+            dailyMandatoryPaymentTitle = bs.dailyMandatoryPaymentTitle.ifBlank { defaults.dailyMandatoryPaymentTitle },
+            dailyMandatoryPaymentStartEpochDay = bs.dailyMandatoryPaymentStartEpochDay,
             themeMode = themeMode,
             nightStartMinuteOfDay = bs.nightStartMinuteOfDay,
             nightEndMinuteOfDay = bs.nightEndMinuteOfDay,

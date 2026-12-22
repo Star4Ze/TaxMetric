@@ -14,6 +14,7 @@ import com.example.data.prefs.SettingsDataStore
 import com.example.domain.AppSettings
 import com.example.domain.FuelSettingHistoryItem
 import com.example.domain.GoalConfig
+import com.example.domain.OnboardingSetupConfig
 import com.example.domain.ThemeMode
 import com.example.domain.WorkEntryData
 import kotlinx.coroutines.flow.Flow
@@ -108,41 +109,48 @@ class TaxiRepository(
         mirrorSettingsToRoomAndSync()
     }
 
-    suspend fun completeOnboardingFuel(price: Double, consumption: Double): Result<Unit> = runCatching {
-        settingsDataStore.completeOnboardingFuel(price, consumption)
-        dao.insertFuelHistory(
-            FuelHistoryEntity(
-                changedAt = System.currentTimeMillis(),
-                fuelPrice = price,
-                fuelConsumption = consumption
-            )
-        )
+    suspend fun updateAutoFuelCalculationEnabled(enabled: Boolean): Result<Unit> = runCatching {
+        settingsDataStore.updateAutoFuelCalculationEnabled(enabled)
+        mirrorSettingsToRoomAndSync()
+    }
+
+    suspend fun updateDailyMandatoryPayment(
+        enabled: Boolean,
+        amountKopecks: Long,
+        title: String,
+        startEpochDay: Long?
+    ): Result<Unit> = runCatching {
+        settingsDataStore.updateDailyMandatoryPayment(enabled, amountKopecks, title, startEpochDay)
         mirrorSettingsToRoomAndSync()
     }
 
     /**
-     * Первый запуск: сохранить параметры топлива, создать и привязать новый файл базы данных (.db).
+     * Первый запуск: сохранить выбранные режимы расчёта (топливо и ежедневный платёж),
+     * создать и привязать новый файл базы данных (.db).
      */
-    suspend fun createAndLinkDatabaseWithFuel(
+    suspend fun createAndLinkDatabaseWithOnboarding(
         uri: Uri,
-        price: Double,
-        consumption: Double
+        config: OnboardingSetupConfig
     ): Result<String> = runCatching {
         externalDbManager.takePersistablePermission(uri)
         val displayName = externalDbManager.getDisplayName(uri)
 
         val current = settingsDataStore.getSettingsOnce()
-        val fuelChanged = !current.isOnboardingCompleted ||
-            current.fuelPrice != price ||
-            current.fuelConsumption != consumption
+        val fuelChanged = config.autoFuelCalculationEnabled &&
+            config.fuelPrice != null &&
+            config.fuelConsumption != null && (
+                !current.isOnboardingCompleted ||
+                    current.fuelPrice != config.fuelPrice ||
+                    current.fuelConsumption != config.fuelConsumption
+            )
 
-        settingsDataStore.completeOnboardingFuel(price, consumption)
-        if (fuelChanged) {
+        settingsDataStore.completeOnboardingSetup(config)
+        if (fuelChanged && config.fuelPrice != null && config.fuelConsumption != null) {
             dao.insertFuelHistory(
                 FuelHistoryEntity(
                     changedAt = System.currentTimeMillis(),
-                    fuelPrice = price,
-                    fuelConsumption = consumption
+                    fuelPrice = config.fuelPrice,
+                    fuelConsumption = config.fuelConsumption
                 )
             )
         }

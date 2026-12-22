@@ -219,10 +219,56 @@ object TaxiCalculations {
     }
 
     /**
+     * Считает количество календарных дней в периоде [periodStart]..[periodEnd],
+     * на которые начисляется ежедневный обязательный платёж (например, аренда авто).
+     * Будущие дни (после [today]) не учитываются.
+     */
+    fun countMandatoryPaymentDays(
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        today: LocalDate,
+        earliestActivityDate: LocalDate?,
+        settings: AppSettings
+    ): Int {
+        if (!settings.dailyMandatoryPaymentEnabled || settings.dailyMandatoryPaymentKopecks <= 0L) {
+            return 0
+        }
+        val effectiveEnd = if (periodEnd.isAfter(today)) today else periodEnd
+        if (effectiveEnd.isBefore(periodStart)) return 0
+
+        val activeFrom = settings.dailyMandatoryPaymentStartEpochDay?.let { LocalDate.ofEpochDay(it) }
+            ?: earliestActivityDate?.let { if (it.isBefore(today)) it else today }
+            ?: today
+
+        val effectiveStart = if (periodStart.isBefore(activeFrom)) activeFrom else periodStart
+        if (effectiveEnd.isBefore(effectiveStart)) return 0
+        return (ChronoUnit.DAYS.between(effectiveStart, effectiveEnd).toInt() + 1).coerceAtLeast(0)
+    }
+
+    /**
      * Считает все производные метрики за период. При делении на 0 возвращает null.
      */
-    fun calculatePeriodMetrics(entries: List<WorkEntryData>): PeriodMetrics {
-        if (entries.isEmpty()) return PeriodMetrics()
+    fun calculatePeriodMetrics(
+        entries: List<WorkEntryData>,
+        mandatoryPaymentKopecks: Long = 0L,
+        mandatoryPaymentDays: Int = 0,
+        mandatoryPaymentTitle: String = "Аренда"
+    ): PeriodMetrics {
+        val safeMandatory = mandatoryPaymentKopecks.coerceAtLeast(0L)
+        val safeMandatoryDays = if (safeMandatory > 0L) mandatoryPaymentDays.coerceAtLeast(0) else 0
+        if (entries.isEmpty()) {
+            return if (safeMandatory > 0L) {
+                PeriodMetrics(
+                    mandatoryPaymentKopecks = safeMandatory,
+                    mandatoryPaymentDays = safeMandatoryDays,
+                    mandatoryPaymentTitle = mandatoryPaymentTitle,
+                    totalExpensesKopecks = safeMandatory,
+                    netIncomeKopecks = -safeMandatory
+                )
+            } else {
+                PeriodMetrics()
+            }
+        }
 
         var income = 0L
         var tips = 0L
@@ -257,7 +303,7 @@ object TaxiCalculations {
         }
 
         val revenue = income + tips
-        val totalExpenses = fuel + extra
+        val totalExpenses = fuel + extra + safeMandatory
         val netIncome = revenue - totalExpenses
 
         val hours = durationMin / 60.0
@@ -291,6 +337,9 @@ object TaxiCalculations {
             tipsKopecks = tips,
             revenueKopecks = revenue,
             fuelCostKopecks = fuel,
+            mandatoryPaymentKopecks = safeMandatory,
+            mandatoryPaymentDays = safeMandatoryDays,
+            mandatoryPaymentTitle = mandatoryPaymentTitle,
             extraExpensesKopecks = extra,
             totalExpensesKopecks = totalExpenses,
             netIncomeKopecks = netIncome,
@@ -437,14 +486,18 @@ object TaxiCalculations {
     /**
      * Прогноз чистого дохода за текущий месяц.
      * Минимум 3 рабочих дня данных в месяце, иначе hasEnoughData = false.
+     * Учитывает ежедневный обязательный платёж за все активные календарные дни месяца.
      */
     fun calculateMonthForecast(
         entries: List<WorkEntryData>,
         today: LocalDate = LocalDate.now(),
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        settings: AppSettings = AppSettings()
     ): MonthForecast {
         val yearMonth = YearMonth.from(today)
-        val monthSlices = splitEntriesByCalendarDay(entries, zoneId).filter {
+        val allSlices = splitEntriesByCalendarDay(entries, zoneId)
+        val earliestDate = allSlices.minOfOrNull { it.date }
+        val monthSlices = allSlices.filter {
             it.date.year == yearMonth.year && it.date.month == yearMonth.month && !it.date.isAfter(today)
         }
         val byDay = monthSlices.groupBy { it.date }
@@ -459,8 +512,8 @@ object TaxiCalculations {
             )
         }
 
-        val totalNet = byDay.values.sumOf { dayList -> dayList.sumOf { it.entry.netIncomeKopecks } }
-        val avgNetPerWorkingDay = (totalNet.toDouble() / workingDaysSoFar.toDouble()).roundToLong()
+        val totalShiftNet = byDay.values.sumOf { dayList -> dayList.sumOf { it.entry.netIncomeKopecks } }
+        val avgShiftNetPerWorkingDay = (totalShiftNet.toDouble() / workingDaysSoFar.toDouble()).roundToLong()
 
         val daysElapsed = today.dayOfMonth.coerceAtLeast(1)
         val totalDaysInMonth = yearMonth.lengthOfMonth()
@@ -468,13 +521,24 @@ object TaxiCalculations {
         val expectedWorkingDays = (workingDayShare * totalDaysInMonth.toDouble())
             .coerceIn(workingDaysSoFar.toDouble(), totalDaysInMonth.toDouble())
 
-        val projected = (avgNetPerWorkingDay.toDouble() * expectedWorkingDays).roundToLong()
+        val monthStart = yearMonth.atDay(1)
+        val monthEnd = yearMonth.atEndOfMonth()
+        val fullMonthMandatoryDays = countMandatoryPaymentDays(
+            periodStart = monthStart,
+            periodEnd = monthEnd,
+            today = monthEnd,
+            earliestActivityDate = earliestDate,
+            settings = settings
+        )
+        val fullMonthMandatoryKopecks = fullMonthMandatoryDays.toLong() * settings.dailyMandatoryPaymentKopecks
+        val projected = (avgShiftNetPerWorkingDay.toDouble() * expectedWorkingDays).roundToLong() - fullMonthMandatoryKopecks
+        val effectiveAvgNet = (projected.toDouble() / expectedWorkingDays.coerceAtLeast(1.0)).roundToLong()
 
         return MonthForecast(
             hasEnoughData = true,
             workingDaysSoFar = workingDaysSoFar,
             expectedWorkingDays = expectedWorkingDays,
-            avgNetPerWorkingDayKopecks = avgNetPerWorkingDay,
+            avgNetPerWorkingDayKopecks = if (fullMonthMandatoryKopecks > 0L) effectiveAvgNet else avgShiftNetPerWorkingDay,
             projectedMonthNetKopecks = projected
         )
     }
@@ -655,15 +719,17 @@ object TaxiCalculations {
         anchorDate: LocalDate,
         today: LocalDate,
         firstDayOfWeek: DayOfWeek,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        settings: AppSettings = AppSettings()
     ): List<PeriodBarBucket> {
         val slices = splitEntriesByCalendarDay(entries, zoneId)
         val byDate = slices.groupBy({ it.date }, { it.entry })
+        val earliestEntryDate = byDate.keys.minOrNull()
+        val mandatoryTitle = settings.effectiveMandatoryPaymentTitle
 
         return when (granularity) {
             AnalyticsGranularity.DAY -> {
                 val endDate = if (anchorDate.isAfter(today)) anchorDate else today
-                val earliestEntryDate = byDate.keys.minOrNull()
                 val defaultStart = endDate.minusDays(29)
                 val startDate = if (earliestEntryDate != null && earliestEntryDate.isBefore(defaultStart)) {
                     val capped = endDate.minusDays(89)
@@ -675,13 +741,19 @@ object TaxiCalculations {
                 (0 until daysCount).map { i ->
                     val date = startDate.plusDays(i.toLong())
                     val dayEntries = byDate[date].orEmpty()
+                    val mDays = countMandatoryPaymentDays(date, date, today, earliestEntryDate, settings)
                     PeriodBarBucket(
                         id = "D:$date",
                         label = Formatters.formatDayShortMonth(date),
                         fullTitle = Formatters.formatDateHeader(date, today),
                         startDate = date,
                         endDate = date,
-                        metrics = calculatePeriodMetrics(dayEntries),
+                        metrics = calculatePeriodMetrics(
+                            entries = dayEntries,
+                            mandatoryPaymentKopecks = mDays.toLong() * settings.dailyMandatoryPaymentKopecks,
+                            mandatoryPaymentDays = mDays,
+                            mandatoryPaymentTitle = mandatoryTitle
+                        ),
                         entries = dayEntries,
                         isCurrent = date == today
                     )
@@ -699,13 +771,19 @@ object TaxiCalculations {
                     val weekEntries = slices
                         .filter { !it.date.isBefore(wStart) && !it.date.isAfter(wEnd) }
                         .map { it.entry }
+                    val mDays = countMandatoryPaymentDays(wStart, wEnd, today, earliestEntryDate, settings)
                     PeriodBarBucket(
                         id = "W:$wStart",
                         label = Formatters.formatWeekShortRange(wStart, wEnd),
                         fullTitle = Formatters.formatWeekFullTitle(wStart, wEnd),
                         startDate = wStart,
                         endDate = wEnd,
-                        metrics = calculatePeriodMetrics(weekEntries),
+                        metrics = calculatePeriodMetrics(
+                            entries = weekEntries,
+                            mandatoryPaymentKopecks = mDays.toLong() * settings.dailyMandatoryPaymentKopecks,
+                            mandatoryPaymentDays = mDays,
+                            mandatoryPaymentTitle = mandatoryTitle
+                        ),
                         entries = weekEntries,
                         isCurrent = wStart == currentWeekStart
                     )
@@ -724,13 +802,19 @@ object TaxiCalculations {
                     val monthEntries = slices
                         .filter { !it.date.isBefore(mStart) && !it.date.isAfter(mEnd) }
                         .map { it.entry }
+                    val mDays = countMandatoryPaymentDays(mStart, mEnd, today, earliestEntryDate, settings)
                     PeriodBarBucket(
                         id = "M:$ym",
                         label = Formatters.formatMonthShort(ym),
                         fullTitle = Formatters.formatMonthFullTitle(ym, today.year),
                         startDate = mStart,
                         endDate = mEnd,
-                        metrics = calculatePeriodMetrics(monthEntries),
+                        metrics = calculatePeriodMetrics(
+                            entries = monthEntries,
+                            mandatoryPaymentKopecks = mDays.toLong() * settings.dailyMandatoryPaymentKopecks,
+                            mandatoryPaymentDays = mDays,
+                            mandatoryPaymentTitle = mandatoryTitle
+                        ),
                         entries = monthEntries,
                         isCurrent = ym == currentYm
                     )

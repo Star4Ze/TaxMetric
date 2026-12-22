@@ -97,6 +97,18 @@ object Formatters {
 
     fun formatDuration(minutes: Int): String {
         val safe = minutes.coerceAtLeast(0)
+        if (safe > 24 * 60) {
+            val d = safe / (24 * 60)
+            val remAfterDays = safe % (24 * 60)
+            val h = remAfterDays / 60
+            val m = remAfterDays % 60
+            return when {
+                h > 0 && m > 0 -> "$d д $h ч $m м"
+                h > 0 -> "$d д $h ч"
+                m > 0 -> "$d д $m мин"
+                else -> "$d д"
+            }
+        }
         val h = safe / 60
         val m = safe % 60
         return when {

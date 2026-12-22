@@ -14,6 +14,7 @@ import com.example.domain.AppSettings
 import com.example.domain.GoalBasis
 import com.example.domain.GoalConfig
 import com.example.domain.GoalPeriod
+import com.example.domain.OnboardingSetupConfig
 import com.example.domain.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -31,6 +32,11 @@ class SettingsDataStore(context: Context) {
     private object Keys {
         val FUEL_PRICE = doublePreferencesKey("fuel_price")
         val FUEL_CONSUMPTION = doublePreferencesKey("fuel_consumption")
+        val AUTO_FUEL_CALC_ENABLED = booleanPreferencesKey("auto_fuel_calc_enabled")
+        val DAILY_MANDATORY_ENABLED = booleanPreferencesKey("daily_mandatory_enabled")
+        val DAILY_MANDATORY_AMOUNT = longPreferencesKey("daily_mandatory_amount")
+        val DAILY_MANDATORY_TITLE = stringPreferencesKey("daily_mandatory_title")
+        val DAILY_MANDATORY_START_EPOCH_DAY = longPreferencesKey("daily_mandatory_start_epoch_day")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val LINKED_DB_URI = stringPreferencesKey("linked_db_uri")
         val LINKED_DB_DISPLAY_NAME = stringPreferencesKey("linked_db_display_name")
@@ -58,6 +64,13 @@ class SettingsDataStore(context: Context) {
         AppSettings(
             fuelPrice = prefs[Keys.FUEL_PRICE] ?: defaults.fuelPrice,
             fuelConsumption = prefs[Keys.FUEL_CONSUMPTION] ?: defaults.fuelConsumption,
+            autoFuelCalculationEnabled = prefs[Keys.AUTO_FUEL_CALC_ENABLED] ?: defaults.autoFuelCalculationEnabled,
+            dailyMandatoryPaymentEnabled = prefs[Keys.DAILY_MANDATORY_ENABLED] ?: defaults.dailyMandatoryPaymentEnabled,
+            dailyMandatoryPaymentKopecks = (prefs[Keys.DAILY_MANDATORY_AMOUNT] ?: defaults.dailyMandatoryPaymentKopecks)
+                .coerceAtLeast(0L),
+            dailyMandatoryPaymentTitle = prefs[Keys.DAILY_MANDATORY_TITLE]?.ifBlank { null }
+                ?: defaults.dailyMandatoryPaymentTitle,
+            dailyMandatoryPaymentStartEpochDay = prefs[Keys.DAILY_MANDATORY_START_EPOCH_DAY],
             isOnboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             linkedDbUri = prefs[Keys.LINKED_DB_URI],
             linkedDbDisplayName = prefs[Keys.LINKED_DB_DISPLAY_NAME],
@@ -102,10 +115,49 @@ class SettingsDataStore(context: Context) {
         }
     }
 
-    suspend fun completeOnboardingFuel(price: Double, consumption: Double) {
+    suspend fun updateAutoFuelCalculationEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
-            prefs[Keys.FUEL_PRICE] = price.coerceAtLeast(0.0)
-            prefs[Keys.FUEL_CONSUMPTION] = consumption.coerceAtLeast(0.0)
+            prefs[Keys.AUTO_FUEL_CALC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateDailyMandatoryPayment(
+        enabled: Boolean,
+        amountKopecks: Long,
+        title: String,
+        startEpochDay: Long?
+    ) {
+        dataStore.edit { prefs ->
+            prefs[Keys.DAILY_MANDATORY_ENABLED] = enabled
+            prefs[Keys.DAILY_MANDATORY_AMOUNT] = amountKopecks.coerceAtLeast(0L)
+            prefs[Keys.DAILY_MANDATORY_TITLE] = title.trim().ifEmpty { "Аренда" }
+            if (startEpochDay != null) {
+                prefs[Keys.DAILY_MANDATORY_START_EPOCH_DAY] = startEpochDay
+            } else {
+                prefs.remove(Keys.DAILY_MANDATORY_START_EPOCH_DAY)
+            }
+        }
+    }
+
+    suspend fun completeOnboardingSetup(config: OnboardingSetupConfig) {
+        dataStore.edit { prefs ->
+            prefs[Keys.AUTO_FUEL_CALC_ENABLED] = config.autoFuelCalculationEnabled
+            if (config.fuelPrice != null && config.fuelConsumption != null) {
+                prefs[Keys.FUEL_PRICE] = config.fuelPrice.coerceAtLeast(0.0)
+                prefs[Keys.FUEL_CONSUMPTION] = config.fuelConsumption.coerceAtLeast(0.0)
+            }
+            prefs[Keys.DAILY_MANDATORY_ENABLED] = config.dailyMandatoryPaymentEnabled
+            prefs[Keys.DAILY_MANDATORY_AMOUNT] = if (config.dailyMandatoryPaymentEnabled) {
+                config.dailyMandatoryPaymentKopecks.coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            prefs[Keys.DAILY_MANDATORY_TITLE] = config.dailyMandatoryPaymentTitle.trim().ifEmpty { "Аренда" }
+            if (config.dailyMandatoryPaymentEnabled && config.dailyMandatoryPaymentStartEpochDay != null) {
+                prefs[Keys.DAILY_MANDATORY_START_EPOCH_DAY] = config.dailyMandatoryPaymentStartEpochDay
+            } else {
+                prefs.remove(Keys.DAILY_MANDATORY_START_EPOCH_DAY)
+            }
             prefs[Keys.ONBOARDING_COMPLETED] = true
         }
     }
@@ -170,6 +222,16 @@ class SettingsDataStore(context: Context) {
         dataStore.edit { prefs ->
             prefs[Keys.FUEL_PRICE] = settings.fuelPrice.coerceAtLeast(0.0)
             prefs[Keys.FUEL_CONSUMPTION] = settings.fuelConsumption.coerceAtLeast(0.0)
+            prefs[Keys.AUTO_FUEL_CALC_ENABLED] = settings.autoFuelCalculationEnabled
+            prefs[Keys.DAILY_MANDATORY_ENABLED] = settings.dailyMandatoryPaymentEnabled
+            prefs[Keys.DAILY_MANDATORY_AMOUNT] = settings.dailyMandatoryPaymentKopecks.coerceAtLeast(0L)
+            prefs[Keys.DAILY_MANDATORY_TITLE] = settings.dailyMandatoryPaymentTitle.trim().ifEmpty { "Аренда" }
+            val startDay = settings.dailyMandatoryPaymentStartEpochDay
+            if (startDay != null) {
+                prefs[Keys.DAILY_MANDATORY_START_EPOCH_DAY] = startDay
+            } else {
+                prefs.remove(Keys.DAILY_MANDATORY_START_EPOCH_DAY)
+            }
             prefs[Keys.ONBOARDING_COMPLETED] = true
             prefs[Keys.THEME_MODE] = settings.themeMode.name
             prefs[Keys.NIGHT_START_MIN] = settings.nightStartMinuteOfDay

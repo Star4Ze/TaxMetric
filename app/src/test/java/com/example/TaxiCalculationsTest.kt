@@ -499,4 +499,151 @@ class TaxiCalculationsTest {
         assertEquals(entry.durationMin, slices.sumOf { it.entry.durationMin })
         assertEquals(entry.orders, slices.sumOf { it.entry.orders ?: 0 })
     }
+
+    @Test
+    fun formatters_durationOver24HoursConvertsToDays() {
+        assertEquals("24 ч", Formatters.formatDuration(24 * 60))
+        assertEquals("1 д 1 мин", Formatters.formatDuration(24 * 60 + 1))
+        assertEquals("1 д 1 ч 30 м", Formatters.formatDuration(25 * 60 + 30))
+        assertEquals("2 д", Formatters.formatDuration(48 * 60))
+        assertEquals("2 д 4 ч", Formatters.formatDuration(52 * 60))
+        assertEquals("~1 д 6 ч", Formatters.formatHoursEstimate(30.0))
+        assertEquals("~2 д", Formatters.formatHoursEstimate(48.0))
+        assertEquals("~5 ч 30 мин", Formatters.formatHoursEstimate(5.5))
+    }
+
+    @Test
+    fun mandatoryPayment_countsActiveDaysAndDeductsFromMetricsAndForecast() {
+        val today = LocalDate.of(2026, 11, 10)
+        val settings = AppSettings(
+            dailyMandatoryPaymentEnabled = true,
+            dailyMandatoryPaymentKopecks = 2_000_00L,
+            dailyMandatoryPaymentTitle = "Аренда",
+            dailyMandatoryPaymentStartEpochDay = LocalDate.of(2026, 11, 5).toEpochDay()
+        )
+
+        // From Nov 1 to Nov 30, effective start is Nov 5 and capped at today (Nov 10) -> 6 days (5..10)
+        val daysInMonthSoFar = TaxiCalculations.countMandatoryPaymentDays(
+            periodStart = LocalDate.of(2026, 11, 1),
+            periodEnd = LocalDate.of(2026, 11, 30),
+            today = today,
+            earliestActivityDate = LocalDate.of(2026, 10, 1),
+            settings = settings
+        )
+        assertEquals(6, daysInMonthSoFar)
+
+        // Period strictly before start date -> 0 days
+        assertEquals(
+            0,
+            TaxiCalculations.countMandatoryPaymentDays(
+                periodStart = LocalDate.of(2026, 11, 1),
+                periodEnd = LocalDate.of(2026, 11, 4),
+                today = today,
+                earliestActivityDate = LocalDate.of(2026, 10, 1),
+                settings = settings
+            )
+        )
+
+        // Disabled -> 0 days
+        assertEquals(
+            0,
+            TaxiCalculations.countMandatoryPaymentDays(
+                periodStart = LocalDate.of(2026, 11, 1),
+                periodEnd = LocalDate.of(2026, 11, 10),
+                today = today,
+                earliestActivityDate = LocalDate.of(2026, 11, 1),
+                settings = settings.copy(dailyMandatoryPaymentEnabled = false)
+            )
+        )
+
+        // Empty entries with mandatory payment still reflect expenses and negative net
+        val emptyWithRent = TaxiCalculations.calculatePeriodMetrics(
+            entries = emptyList(),
+            mandatoryPaymentKopecks = 2_000_00L,
+            mandatoryPaymentDays = 1,
+            mandatoryPaymentTitle = "Аренда"
+        )
+        assertEquals(2_000_00L, emptyWithRent.mandatoryPaymentKopecks)
+        assertEquals(2_000_00L, emptyWithRent.totalExpensesKopecks)
+        assertEquals(-2_000_00L, emptyWithRent.netIncomeKopecks)
+
+        // Month forecast deducts full month's mandatory payment days (Nov 5..Nov 30 = 26 days * 2000 = 52 000)
+        val entries = listOf(1, 3, 5, 7, 9).map { day ->
+            val endAt = epochMs(LocalDate.of(2026, 11, day), 18, 0)
+            WorkEntryData(
+                id = day.toLong(),
+                endAt = endAt,
+                durationMin = 240,
+                startAt = TaxiCalculations.calculateStartAt(endAt, 240),
+                incomeKopecks = 6_000_00L,
+                tipsKopecks = 0L,
+                mileageKm = 0.0,
+                fuelPriceSnapshot = 60.0,
+                fuelConsumptionSnapshot = 9.0,
+                fuelCostKopecks = 0L,
+                createdAt = endAt,
+                updatedAt = endAt
+            )
+        }
+        // 5/10 * 30 = 15 working days * 6000 = 90 000 gross/shift-net, minus 26 * 2000 = 52 000 -> 38 000
+        val forecast = TaxiCalculations.calculateMonthForecast(entries, today, zone, settings)
+        assertTrue(forecast.hasEnoughData)
+        assertEquals(38_000_00L, forecast.projectedMonthNetKopecks)
+    }
+
+    @Test
+    fun backupSerializer_legacyV13JsonDecodesWithV14Defaults_andRoundTripsV14Fields() {
+        // Legacy v1.3 backup JSON without autoFuelCalculationEnabled / dailyMandatoryPayment* fields
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "exportedAt": 1760000000000,
+              "appVersion": "1.3",
+              "settings": {
+                "fuelPrice": 58.5,
+                "fuelConsumption": 9.2,
+                "themeMode": "LIGHT",
+                "nightStartMinuteOfDay": 960,
+                "nightEndMinuteOfDay": 420,
+                "firstDayOfWeek": 1,
+                "goals": [
+                  { "period": "DAY", "enabled": false, "amountKopecks": 500000, "basis": "NET" },
+                  { "period": "WEEK", "enabled": false, "amountKopecks": 3000000, "basis": "NET" },
+                  { "period": "MONTH", "enabled": false, "amountKopecks": 12000000, "basis": "NET" }
+                ]
+              },
+              "entries": [],
+              "fuelHistory": []
+            }
+        """.trimIndent()
+
+        val legacyDecoded = BackupSerializer.decodeAndValidate(legacyJson)
+        assertTrue(legacyDecoded.isSuccess)
+        val legacySettings = legacyDecoded.getOrThrow().settings
+        assertEquals(58.5, legacySettings.fuelPrice, 0.001)
+        assertTrue(legacySettings.autoFuelCalculationEnabled)
+        assertFalse(legacySettings.dailyMandatoryPaymentEnabled)
+        assertEquals(0L, legacySettings.dailyMandatoryPaymentKopecks)
+        assertEquals("Аренда", legacySettings.dailyMandatoryPaymentTitle)
+        assertNull(legacySettings.dailyMandatoryPaymentStartEpochDay)
+
+        // Round-trip v1.4 settings
+        val v14Settings = AppSettings(
+            fuelPrice = 62.0,
+            fuelConsumption = 8.5,
+            autoFuelCalculationEnabled = false,
+            dailyMandatoryPaymentEnabled = true,
+            dailyMandatoryPaymentKopecks = 2_500_00L,
+            dailyMandatoryPaymentTitle = "Аренда авто",
+            dailyMandatoryPaymentStartEpochDay = LocalDate.of(2026, 11, 1).toEpochDay()
+        )
+        val encoded = BackupSerializer.encode(v14Settings, emptyList(), emptyList(), appVersion = "1.4")
+        val decoded = BackupSerializer.decodeAndValidate(encoded).getOrThrow()
+        assertFalse(decoded.settings.autoFuelCalculationEnabled)
+        assertTrue(decoded.settings.dailyMandatoryPaymentEnabled)
+        assertEquals(2_500_00L, decoded.settings.dailyMandatoryPaymentKopecks)
+        assertEquals("Аренда авто", decoded.settings.dailyMandatoryPaymentTitle)
+        assertEquals(LocalDate.of(2026, 11, 1).toEpochDay(), decoded.settings.dailyMandatoryPaymentStartEpochDay)
+    }
 }
+

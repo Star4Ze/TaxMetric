@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.AnalyticsGranularity
@@ -668,7 +669,15 @@ private fun ComparisonMetricsGrid(metrics: PeriodMetrics) {
             CompactMetricCard(
                 title = "Расходы",
                 value = Formatters.formatMoney(metrics.totalExpensesKopecks),
-                subtitle = "Топливо ${Formatters.formatMoney(metrics.fuelCostKopecks)}",
+                subtitle = if (metrics.mandatoryPaymentKopecks > 0L) {
+                    if (metrics.fuelCostKopecks > 0L) {
+                        "${metrics.mandatoryPaymentTitle} ${Formatters.formatMoney(metrics.mandatoryPaymentKopecks)} · Топливо ${Formatters.formatMoney(metrics.fuelCostKopecks)}"
+                    } else {
+                        "${metrics.mandatoryPaymentTitle} ${Formatters.formatMoney(metrics.mandatoryPaymentKopecks)}"
+                    }
+                } else {
+                    "Топливо ${Formatters.formatMoney(metrics.fuelCostKopecks)}"
+                },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -698,14 +707,16 @@ private fun CompactMetricCard(
             text = value,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
             color = colors.primaryText,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
             color = colors.secondaryText,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -757,6 +768,13 @@ private fun DetailsBreakdownSection(metrics: PeriodMetrics) {
             DetailLineRow("Всего расходы", Formatters.formatMoney(metrics.totalExpensesKopecks), bold = true)
             Spacer(modifier = Modifier.height(6.dp))
             DetailLineRow("Топливо", Formatters.formatMoney(metrics.fuelCostKopecks))
+            if (metrics.mandatoryPaymentKopecks > 0L) {
+                Spacer(modifier = Modifier.height(6.dp))
+                DetailLineRow(
+                    label = "${metrics.mandatoryPaymentTitle} (${metrics.mandatoryPaymentDays} дн.)",
+                    value = Formatters.formatMoney(metrics.mandatoryPaymentKopecks)
+                )
+            }
             if (metrics.extraExpensesByTitle.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 HorizontalDivider(color = colors.divider)

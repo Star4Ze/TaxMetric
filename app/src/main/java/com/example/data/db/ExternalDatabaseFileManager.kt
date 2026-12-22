@@ -250,56 +250,100 @@ class ExternalDatabaseFileManager(
                     }
                 }
 
-                // 4. Read app settings if table present
+                // 4. Read app settings if table present (backward compatible with v1.3 and older .db files)
                 val defaults = AppSettings()
                 var settings = defaults.copy(isOnboardingCompleted = true)
                 var hasSettingsRow = false
                 if ("app_settings" in tables) {
-                    sqlite.rawQuery(
-                        """
-                        SELECT fuelPrice, fuelConsumption, themeMode,
-                               nightStartMinuteOfDay, nightEndMinuteOfDay, firstDayOfWeek,
-                               dayGoalEnabled, dayGoalAmountKopecks, dayGoalBasis,
-                               weekGoalEnabled, weekGoalAmountKopecks, weekGoalBasis,
-                               monthGoalEnabled, monthGoalAmountKopecks, monthGoalBasis
-                        FROM app_settings
-                        WHERE id = 1
-                        LIMIT 1
-                        """.trimIndent(),
-                        null
-                    ).use { c ->
+                    sqlite.rawQuery("SELECT * FROM app_settings WHERE id = 1 LIMIT 1", null).use { c ->
                         if (c.moveToFirst()) {
                             hasSettingsRow = true
+                            fun optDouble(name: String, fallback: Double): Double {
+                                val idx = c.getColumnIndex(name)
+                                return if (idx >= 0 && !c.isNull(idx)) c.getDouble(idx) else fallback
+                            }
+                            fun optInt(name: String, fallback: Int): Int {
+                                val idx = c.getColumnIndex(name)
+                                return if (idx >= 0 && !c.isNull(idx)) c.getInt(idx) else fallback
+                            }
+                            fun optLong(name: String, fallback: Long): Long {
+                                val idx = c.getColumnIndex(name)
+                                return if (idx >= 0 && !c.isNull(idx)) c.getLong(idx) else fallback
+                            }
+                            fun optNullableLong(name: String): Long? {
+                                val idx = c.getColumnIndex(name)
+                                return if (idx >= 0 && !c.isNull(idx)) c.getLong(idx) else null
+                            }
+                            fun optBool(name: String, fallback: Boolean): Boolean {
+                                val idx = c.getColumnIndex(name)
+                                return if (idx >= 0 && !c.isNull(idx)) c.getInt(idx) != 0 else fallback
+                            }
+                            fun optString(name: String, fallback: String): String {
+                                val idx = c.getColumnIndex(name)
+                                return if (idx >= 0 && !c.isNull(idx)) c.getString(idx) ?: fallback else fallback
+                            }
+
                             settings = AppSettings(
-                                fuelPrice = c.getDouble(0).coerceAtLeast(0.0),
-                                fuelConsumption = c.getDouble(1).coerceAtLeast(0.0),
+                                fuelPrice = optDouble("fuelPrice", defaults.fuelPrice).coerceAtLeast(0.0),
+                                fuelConsumption = optDouble("fuelConsumption", defaults.fuelConsumption).coerceAtLeast(0.0),
+                                autoFuelCalculationEnabled = optBool(
+                                    "autoFuelCalculationEnabled",
+                                    defaults.autoFuelCalculationEnabled
+                                ),
+                                dailyMandatoryPaymentEnabled = optBool(
+                                    "dailyMandatoryPaymentEnabled",
+                                    defaults.dailyMandatoryPaymentEnabled
+                                ),
+                                dailyMandatoryPaymentKopecks = optLong(
+                                    "dailyMandatoryPaymentKopecks",
+                                    defaults.dailyMandatoryPaymentKopecks
+                                ).coerceAtLeast(0L),
+                                dailyMandatoryPaymentTitle = optString(
+                                    "dailyMandatoryPaymentTitle",
+                                    defaults.dailyMandatoryPaymentTitle
+                                ).ifBlank { defaults.dailyMandatoryPaymentTitle },
+                                dailyMandatoryPaymentStartEpochDay = optNullableLong("dailyMandatoryPaymentStartEpochDay"),
                                 isOnboardingCompleted = true,
-                                themeMode = runCatching { ThemeMode.valueOf(c.getString(2)) }.getOrNull()
-                                    ?: defaults.themeMode,
-                                nightStartMinuteOfDay = c.getInt(3).coerceIn(0, 1439),
-                                nightEndMinuteOfDay = c.getInt(4).coerceIn(0, 1439),
-                                firstDayOfWeek = runCatching { DayOfWeek.of(c.getInt(5)) }.getOrNull()
-                                    ?: defaults.firstDayOfWeek,
+                                themeMode = runCatching {
+                                    ThemeMode.valueOf(optString("themeMode", defaults.themeMode.name))
+                                }.getOrNull() ?: defaults.themeMode,
+                                nightStartMinuteOfDay = optInt(
+                                    "nightStartMinuteOfDay",
+                                    defaults.nightStartMinuteOfDay
+                                ).coerceIn(0, 1439),
+                                nightEndMinuteOfDay = optInt(
+                                    "nightEndMinuteOfDay",
+                                    defaults.nightEndMinuteOfDay
+                                ).coerceIn(0, 1439),
+                                firstDayOfWeek = runCatching {
+                                    DayOfWeek.of(optInt("firstDayOfWeek", defaults.firstDayOfWeek.value))
+                                }.getOrNull() ?: defaults.firstDayOfWeek,
                                 dayGoal = GoalConfig(
                                     period = GoalPeriod.DAY,
-                                    enabled = c.getInt(6) != 0,
-                                    amountKopecks = c.getLong(7).coerceAtLeast(0L),
-                                    basis = runCatching { GoalBasis.valueOf(c.getString(8)) }.getOrNull()
-                                        ?: defaults.dayGoal.basis
+                                    enabled = optBool("dayGoalEnabled", defaults.dayGoal.enabled),
+                                    amountKopecks = optLong("dayGoalAmountKopecks", defaults.dayGoal.amountKopecks)
+                                        .coerceAtLeast(0L),
+                                    basis = runCatching {
+                                        GoalBasis.valueOf(optString("dayGoalBasis", defaults.dayGoal.basis.name))
+                                    }.getOrNull() ?: defaults.dayGoal.basis
                                 ),
                                 weekGoal = GoalConfig(
                                     period = GoalPeriod.WEEK,
-                                    enabled = c.getInt(9) != 0,
-                                    amountKopecks = c.getLong(10).coerceAtLeast(0L),
-                                    basis = runCatching { GoalBasis.valueOf(c.getString(11)) }.getOrNull()
-                                        ?: defaults.weekGoal.basis
+                                    enabled = optBool("weekGoalEnabled", defaults.weekGoal.enabled),
+                                    amountKopecks = optLong("weekGoalAmountKopecks", defaults.weekGoal.amountKopecks)
+                                        .coerceAtLeast(0L),
+                                    basis = runCatching {
+                                        GoalBasis.valueOf(optString("weekGoalBasis", defaults.weekGoal.basis.name))
+                                    }.getOrNull() ?: defaults.weekGoal.basis
                                 ),
                                 monthGoal = GoalConfig(
                                     period = GoalPeriod.MONTH,
-                                    enabled = c.getInt(12) != 0,
-                                    amountKopecks = c.getLong(13).coerceAtLeast(0L),
-                                    basis = runCatching { GoalBasis.valueOf(c.getString(14)) }.getOrNull()
-                                        ?: defaults.monthGoal.basis
+                                    enabled = optBool("monthGoalEnabled", defaults.monthGoal.enabled),
+                                    amountKopecks = optLong("monthGoalAmountKopecks", defaults.monthGoal.amountKopecks)
+                                        .coerceAtLeast(0L),
+                                    basis = runCatching {
+                                        GoalBasis.valueOf(optString("monthGoalBasis", defaults.monthGoal.basis.name))
+                                    }.getOrNull() ?: defaults.monthGoal.basis
                                 )
                             )
                         }

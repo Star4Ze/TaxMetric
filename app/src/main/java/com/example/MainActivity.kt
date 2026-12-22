@@ -62,7 +62,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.data.backup.ParsedBackup
+import com.example.domain.OnboardingSetupConfig
 import com.example.domain.TaxiCalculations
 import com.example.domain.ThemeMode
 import com.example.ui.MainViewModel
@@ -110,8 +110,7 @@ private val bottomNavItems = listOf(
 )
 
 private sealed interface PendingDbCreateAction {
-    data class WithFuel(val price: Double, val consumption: Double) : PendingDbCreateAction
-    data class FromJsonBackup(val parsed: ParsedBackup) : PendingDbCreateAction
+    data class WithOnboarding(val config: OnboardingSetupConfig) : PendingDbCreateAction
     data object FromCurrentData : PendingDbCreateAction
 }
 
@@ -151,7 +150,6 @@ fun TaxiTrackerApp(
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
 
     var pendingDbCreateAction by remember { mutableStateOf<PendingDbCreateAction?>(null) }
-    var pendingJsonBackup by remember { mutableStateOf<ParsedBackup?>(null) }
     var isDbBusy by remember { mutableStateOf(false) }
 
     val effectiveSettings = loadedSettings ?: settings
@@ -191,27 +189,14 @@ fun TaxiTrackerApp(
                 isDbBusy = true
                 try {
                     when (action) {
-                        is PendingDbCreateAction.WithFuel -> {
-                            viewModel.createAndLinkDatabaseWithFuel(uri, action.price, action.consumption)
+                        is PendingDbCreateAction.WithOnboarding -> {
+                            viewModel.createAndLinkDatabaseWithOnboarding(uri, action.config)
                                 .onSuccess { name ->
                                     viewModel.showStatusMessage("База данных создана: $name")
                                 }
                                 .onFailure { err ->
                                     viewModel.showStatusMessage(
                                         err.message ?: "Не удалось создать файл базы данных"
-                                    )
-                                }
-                        }
-
-                        is PendingDbCreateAction.FromJsonBackup -> {
-                            viewModel.createAndLinkDatabaseFromParsedBackup(uri, action.parsed)
-                                .onSuccess { (name, count) ->
-                                    pendingJsonBackup = null
-                                    viewModel.showStatusMessage("Перенесено записей: $count в $name")
-                                }
-                                .onFailure { err ->
-                                    viewModel.showStatusMessage(
-                                        err.message ?: "Не удалось создать базу из резервной копии"
                                     )
                                 }
                         }
@@ -245,7 +230,6 @@ fun TaxiTrackerApp(
                 try {
                     viewModel.openAndLinkExistingDatabase(uri)
                         .onSuccess { (name, count) ->
-                            pendingJsonBackup = null
                             viewModel.showStatusMessage("Подключена база $name (записей: $count)")
                         }
                         .onFailure { err ->
@@ -253,43 +237,6 @@ fun TaxiTrackerApp(
                                 err.message ?: "Не удалось открыть файл базы данных"
                             )
                         }
-                } finally {
-                    isDbBusy = false
-                }
-            }
-        }
-    }
-
-    // SAF launcher: Pick a legacy JSON backup during onboarding (step 1 of 2 -> then create .db)
-    val onboardingJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                isDbBusy = true
-                try {
-                    val readResult = withContext(Dispatchers.IO) {
-                        runCatching {
-                            context.contentResolver.openInputStream(uri)?.use { stream ->
-                                stream.bufferedReader(Charsets.UTF_8).readText()
-                            } ?: error("Не удалось прочитать выбранный файл")
-                        }
-                    }
-                    readResult.onSuccess { json ->
-                        viewModel.validateBackupJson(json)
-                            .onSuccess { parsed ->
-                                pendingJsonBackup = parsed
-                            }
-                            .onFailure { err ->
-                                viewModel.showStatusMessage(
-                                    err.message ?: "Ошибка проверки резервной копии JSON"
-                                )
-                            }
-                    }.onFailure { err ->
-                        viewModel.showStatusMessage(
-                            "Ошибка чтения файла: ${err.localizedMessage ?: "неизвестно"}"
-                        )
-                    }
                 } finally {
                     isDbBusy = false
                 }
@@ -385,27 +332,13 @@ fun TaxiTrackerApp(
             ) { innerPadding ->
                 OnboardingFuelScreen(
                     initialSettings = currentLoaded,
-                    pendingJsonBackup = pendingJsonBackup,
                     isBusy = isDbBusy,
-                    onCreateNewDatabase = { price, consumption ->
-                        pendingDbCreateAction = PendingDbCreateAction.WithFuel(price, consumption)
+                    onCreateNewDatabase = { config ->
+                        pendingDbCreateAction = PendingDbCreateAction.WithOnboarding(config)
                         createDbLauncher.launch("taxi-tracker.db")
                     },
                     onOpenExistingDatabase = {
                         openDbLauncher.launch(arrayOf("*/*"))
-                    },
-                    onPickJsonBackup = {
-                        onboardingJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    },
-                    onConfirmCreateDbFromJson = {
-                        val parsed = pendingJsonBackup
-                        if (parsed != null) {
-                            pendingDbCreateAction = PendingDbCreateAction.FromJsonBackup(parsed)
-                            createDbLauncher.launch("taxi-tracker.db")
-                        }
-                    },
-                    onCancelPendingJson = {
-                        pendingJsonBackup = null
                     },
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -535,6 +468,12 @@ fun TaxiTrackerApp(
                             fuelHistory = fuelHistory,
                             dbSyncError = dbSyncError,
                             onSaveFuelSettings = { price, cons -> viewModel.updateFuelSettings(price, cons) },
+                            onToggleAutoFuelCalculation = { enabled ->
+                                viewModel.updateAutoFuelCalculationEnabled(enabled)
+                            },
+                            onSaveDailyMandatoryPayment = { enabled, amountKopecks, title, startEpochDay ->
+                                viewModel.updateDailyMandatoryPayment(enabled, amountKopecks, title, startEpochDay)
+                            },
                             onOpenGoals = { showGoalsSheet = true },
                             onSelectThemeMode = { viewModel.updateThemeMode(it) },
                             onUpdateNightSchedule = { start, end -> viewModel.updateNightSchedule(start, end) },

@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FuelHistoryEntity::class,
         AppSettingsEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class TaxiDatabase : RoomDatabase() {
@@ -51,7 +51,17 @@ abstract class TaxiDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `autoFuelCalculationEnabled` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `dailyMandatoryPaymentEnabled` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `dailyMandatoryPaymentKopecks` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `dailyMandatoryPaymentTitle` TEXT NOT NULL DEFAULT 'Аренда'")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `dailyMandatoryPaymentStartEpochDay` INTEGER")
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
         @Volatile
         private var INSTANCE: TaxiDatabase? = null

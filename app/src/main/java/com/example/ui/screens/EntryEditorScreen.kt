@@ -115,6 +115,7 @@ fun EntryEditorScreen(
     var mileageText by remember { mutableStateOf("") }
     var ordersCount by remember { mutableIntStateOf(0) } // 0 means not specified (null)
     var noteText by remember { mutableStateOf("") }
+    var manualFuelText by remember { mutableStateOf("") }
 
     // Fuel snapshot (initialized from settings on create; preserved from existing entry on edit)
     var fuelPriceSnapshot by remember { mutableStateOf(settings.fuelPrice) }
@@ -160,6 +161,7 @@ fun EntryEditorScreen(
                 noteText = loaded.note.orEmpty()
                 fuelPriceSnapshot = loaded.fuelPriceSnapshot
                 fuelConsumptionSnapshot = loaded.fuelConsumptionSnapshot
+                manualFuelText = Formatters.formatMoneyForInput(loaded.fuelCostKopecks)
                 customEndAtMs = loaded.endAt
                 expenseDrafts.clear()
                 loaded.extraExpenses.forEach { exp ->
@@ -194,16 +196,20 @@ fun EntryEditorScreen(
     val incomeKopecks = TaxiCalculations.parseRublesToKopecks(incomeText) ?: 0L
     val tipsKopecks = if (showTipsField) (TaxiCalculations.parseRublesToKopecks(tipsText) ?: 0L) else 0L
     val mileageKm = TaxiCalculations.parseDoubleOrZero(mileageText) ?: 0.0
-    val computedFuelKopecks = TaxiCalculations.calculateFuelCostKopecks(
-        mileageKm = mileageKm,
-        fuelConsumptionPer100Km = fuelConsumptionSnapshot,
-        fuelPriceRub = fuelPriceSnapshot
-    )
+    val computedFuelKopecks = if (settings.autoFuelCalculationEnabled) {
+        TaxiCalculations.calculateFuelCostKopecks(
+            mileageKm = mileageKm,
+            fuelConsumptionPer100Km = fuelConsumptionSnapshot,
+            fuelPriceRub = fuelPriceSnapshot
+        )
+    } else {
+        TaxiCalculations.parseRublesToKopecks(manualFuelText) ?: 0L
+    }
     val extraTotalKopecks = expenseDrafts.sumOf { TaxiCalculations.parseRublesToKopecks(it.amountText) ?: 0L }
     val liveNetKopecks = (incomeKopecks + tipsKopecks) - (computedFuelKopecks + extraTotalKopecks)
 
     val hasUnsavedChanges = hasUserEdited ||
-        (!isEditMode && (incomeText.isNotBlank() || mileageText.isNotBlank() || tipsText.isNotBlank() || expenseDrafts.isNotEmpty() || noteText.isNotBlank()))
+        (!isEditMode && (incomeText.isNotBlank() || mileageText.isNotBlank() || tipsText.isNotBlank() || manualFuelText.isNotBlank() || expenseDrafts.isNotEmpty() || noteText.isNotBlank()))
 
     fun attemptClose() {
         if (hasUnsavedChanges) {
@@ -556,81 +562,127 @@ fun EntryEditorScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(colors.cardTonal)
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        if (settings.autoFuelCalculationEnabled) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalGasStation,
-                                    contentDescription = "Топливо",
-                                    tint = colors.accentBlue,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Топливо",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.primaryText
-                                    )
-                                    Text(
-                                        text = "${Formatters.formatDoubleTrimmed(fuelConsumptionSnapshot)} л/100 км · ${Formatters.formatDoubleTrimmed(fuelPriceSnapshot)} ₽/л",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.secondaryText
-                                    )
-                                }
-                            }
-                            Text(
-                                text = Formatters.formatMoney(computedFuelKopecks),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.primaryText,
-                                modifier = Modifier.testTag("editor_fuel_cost_value")
-                            )
-                        }
-
-                        // Apply current fuel settings button in edit mode (Section 4.2.4)
-                        val snapshotDiffers = isEditMode &&
-                            (fuelPriceSnapshot != settings.fuelPrice || fuelConsumptionSnapshot != settings.fuelConsumption)
-                        if (snapshotDiffers) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                onClick = {
-                                    fuelPriceSnapshot = settings.fuelPrice
-                                    fuelConsumptionSnapshot = settings.fuelConsumption
-                                    hasUserEdited = true
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = colors.accentYellow.copy(alpha = 0.25f),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("editor_apply_current_fuel_button")
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.cardTonal)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocalGasStation,
+                                        contentDescription = "Топливо",
+                                        tint = colors.accentBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Топливо",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = colors.primaryText
+                                        )
+                                        Text(
+                                            text = "${Formatters.formatDoubleTrimmed(fuelConsumptionSnapshot)} л/100 км · ${Formatters.formatDoubleTrimmed(fuelPriceSnapshot)} ₽/л",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.secondaryText
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = Formatters.formatMoney(computedFuelKopecks),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.primaryText,
+                                    modifier = Modifier.testTag("editor_fuel_cost_value")
+                                )
+                            }
+
+                            // Apply current fuel settings button in edit mode (Section 4.2.4)
+                            val snapshotDiffers = isEditMode &&
+                                (fuelPriceSnapshot != settings.fuelPrice || fuelConsumptionSnapshot != settings.fuelConsumption)
+                            if (snapshotDiffers) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    onClick = {
+                                        fuelPriceSnapshot = settings.fuelPrice
+                                        fuelConsumptionSnapshot = settings.fuelConsumption
+                                        hasUserEdited = true
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = colors.accentYellow.copy(alpha = 0.25f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("editor_apply_current_fuel_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = colors.primaryText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "${stringResource(R.string.editor_apply_current_fuel)} (${Formatters.formatDoubleTrimmed(settings.fuelPrice)} ₽/л, ${Formatters.formatDoubleTrimmed(settings.fuelConsumption)} л)",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.primaryText
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Авторасчёт топлива отключён — можно оставить пустым (0 ₽) или указать заправку до полного бака
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.cardTonal)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        tint = colors.primaryText,
+                                        imageVector = Icons.Rounded.LocalGasStation,
+                                        contentDescription = "Топливо вручную",
+                                        tint = colors.accentBlue,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "${stringResource(R.string.editor_apply_current_fuel)} (${Formatters.formatDoubleTrimmed(settings.fuelPrice)} ₽/л, ${Formatters.formatDoubleTrimmed(settings.fuelConsumption)} л)",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.primaryText
+                                        text = "Заправка (авторасчёт отключён)",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.secondaryText
                                     )
                                 }
+                                OutlinedTextField(
+                                    value = manualFuelText,
+                                    onValueChange = { raw ->
+                                        manualFuelText = filterDecimalInput(raw)
+                                        hasUserEdited = true
+                                        validationError = null
+                                    },
+                                    label = { Text("Топливо / заправка, ₽ (необязательно)") },
+                                    placeholder = { Text("0", color = colors.secondaryText) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    colors = textFieldColors,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("editor_manual_fuel_input")
+                                )
                             }
                         }
 
@@ -885,11 +937,20 @@ fun EntryEditorScreen(
                         val nowMs = System.currentTimeMillis()
                         val finalEndAt = customEndAtMs ?: nowMs
                         val finalStartAt = TaxiCalculations.calculateStartAt(finalEndAt, totalDurationMin)
-                        val finalFuelCost = TaxiCalculations.calculateFuelCostKopecks(
-                            mileageKm = parsedMileage,
-                            fuelConsumptionPer100Km = fuelConsumptionSnapshot,
-                            fuelPriceRub = fuelPriceSnapshot
-                        )
+                        val finalFuelCost = if (settings.autoFuelCalculationEnabled) {
+                            TaxiCalculations.calculateFuelCostKopecks(
+                                mileageKm = parsedMileage,
+                                fuelConsumptionPer100Km = fuelConsumptionSnapshot,
+                                fuelPriceRub = fuelPriceSnapshot
+                            )
+                        } else {
+                            val parsedManual = TaxiCalculations.parseRublesToKopecks(manualFuelText)
+                            if (parsedManual == null) {
+                                validationError = "Проверьте сумму заправки"
+                                return@YellowPrimaryButton
+                            }
+                            parsedManual
+                        }
 
                         val finalExpenses = expenseDrafts.mapNotNull { draft ->
                             val amt = TaxiCalculations.parseRublesToKopecks(draft.amountText) ?: 0L

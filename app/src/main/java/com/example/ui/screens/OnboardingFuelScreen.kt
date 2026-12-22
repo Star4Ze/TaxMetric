@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -25,19 +24,19 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LocalGasStation
-import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,30 +55,29 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.backup.ParsedBackup
 import com.example.domain.AppSettings
 import com.example.domain.Formatters
+import com.example.domain.OnboardingSetupConfig
 import com.example.domain.TaxiCalculations
 import com.example.ui.components.TaxiCard
 import com.example.ui.components.YellowPrimaryButton
 import com.example.ui.theme.TaxiTheme
+import java.time.LocalDate
+import kotlin.math.roundToLong
 
 @Composable
 fun OnboardingFuelScreen(
     initialSettings: AppSettings,
-    pendingJsonBackup: ParsedBackup?,
     isBusy: Boolean,
-    onCreateNewDatabase: (priceRub: Double, consumptionPer100Km: Double) -> Unit,
+    onCreateNewDatabase: (OnboardingSetupConfig) -> Unit,
     onOpenExistingDatabase: () -> Unit,
-    onPickJsonBackup: () -> Unit,
-    onConfirmCreateDbFromJson: () -> Unit,
-    onCancelPendingJson: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = TaxiTheme.colors
     val focusManager = LocalFocusManager.current
 
-    // If upgrading from an older version where fuel was already configured, pre-fill those values
+    // Both toggles default to OFF on first launch as requested
+    var autoFuelEnabled by rememberSaveable { mutableStateOf(false) }
     var priceText by rememberSaveable {
         mutableStateOf(
             if (initialSettings.isOnboardingCompleted && initialSettings.fuelPrice > 0.0) {
@@ -98,35 +96,80 @@ fun OnboardingFuelScreen(
             }
         )
     }
+
+    var mandatoryEnabled by rememberSaveable { mutableStateOf(false) }
+    var mandatoryAmountText by rememberSaveable { mutableStateOf("") }
+    var mandatoryTitleText by rememberSaveable { mutableStateOf("Аренда") }
+
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val parsedPrice = priceText.replace(',', '.').toDoubleOrNull()
     val parsedConsumption = consumptionText.replace(',', '.').toDoubleOrNull()
-    val isPreviewAvailable = parsedPrice != null && parsedPrice > 0.0 &&
+    val isPreviewAvailable = autoFuelEnabled &&
+        parsedPrice != null && parsedPrice > 0.0 &&
         parsedConsumption != null && parsedConsumption > 0.0
 
     fun submitCreateNewDb() {
-        val price = priceText.replace(',', '.').toDoubleOrNull()
-        val consumption = consumptionText.replace(',', '.').toDoubleOrNull()
-        when {
-            price == null || price <= 0.0 -> {
-                errorMessage = "Укажите цену литра топлива больше нуля"
+        var resolvedPrice: Double? = null
+        var resolvedConsumption: Double? = null
+
+        if (autoFuelEnabled) {
+            val price = priceText.replace(',', '.').toDoubleOrNull()
+            val consumption = consumptionText.replace(',', '.').toDoubleOrNull()
+            when {
+                price == null || price <= 0.0 -> {
+                    errorMessage = "Укажите цену литра топлива больше нуля"
+                    return
+                }
+                price > 10_000.0 -> {
+                    errorMessage = "Проверьте цену литра топлива"
+                    return
+                }
+                consumption == null || consumption <= 0.0 -> {
+                    errorMessage = "Укажите расход топлива на 100 км больше нуля"
+                    return
+                }
+                consumption > 100.0 -> {
+                    errorMessage = "Проверьте расход топлива на 100 км"
+                    return
+                }
             }
-            price > 10_000.0 -> {
-                errorMessage = "Проверьте цену литра топлива"
-            }
-            consumption == null || consumption <= 0.0 -> {
-                errorMessage = "Укажите расход топлива на 100 км больше нуля"
-            }
-            consumption > 100.0 -> {
-                errorMessage = "Проверьте расход топлива на 100 км"
-            }
-            else -> {
-                errorMessage = null
-                focusManager.clearFocus()
-                onCreateNewDatabase(price, consumption)
-            }
+            resolvedPrice = price
+            resolvedConsumption = consumption
         }
+
+        var resolvedMandatoryKopecks = 0L
+        var resolvedMandatoryTitle = "Аренда"
+        var resolvedMandatoryStartEpochDay: Long? = null
+
+        if (mandatoryEnabled) {
+            val amountRub = mandatoryAmountText.replace(',', '.').toDoubleOrNull()
+            if (amountRub == null || amountRub <= 0.0) {
+                errorMessage = "Укажите сумму ежедневного платежа больше нуля"
+                return
+            }
+            if (amountRub > 1_000_000.0) {
+                errorMessage = "Проверьте сумму ежедневного платежа"
+                return
+            }
+            resolvedMandatoryKopecks = (amountRub * 100.0).roundToLong()
+            resolvedMandatoryTitle = mandatoryTitleText.trim().ifEmpty { "Аренда" }
+            resolvedMandatoryStartEpochDay = LocalDate.now().toEpochDay()
+        }
+
+        errorMessage = null
+        focusManager.clearFocus()
+        onCreateNewDatabase(
+            OnboardingSetupConfig(
+                autoFuelCalculationEnabled = autoFuelEnabled,
+                fuelPrice = resolvedPrice,
+                fuelConsumption = resolvedConsumption,
+                dailyMandatoryPaymentEnabled = mandatoryEnabled,
+                dailyMandatoryPaymentKopecks = resolvedMandatoryKopecks,
+                dailyMandatoryPaymentTitle = resolvedMandatoryTitle,
+                dailyMandatoryPaymentStartEpochDay = resolvedMandatoryStartEpochDay
+            )
+        )
     }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
@@ -139,6 +182,14 @@ fun OnboardingFuelScreen(
         cursorColor = colors.accentBlue
     )
 
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = colors.onAccentYellow,
+        checkedTrackColor = colors.accentYellow,
+        uncheckedThumbColor = colors.secondaryText,
+        uncheckedTrackColor = colors.cardTonal,
+        uncheckedBorderColor = colors.divider
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -148,391 +199,397 @@ fun OnboardingFuelScreen(
             .imePadding(),
         contentAlignment = Alignment.TopCenter
     ) {
-        if (pendingJsonBackup != null) {
-            // === STEP 2 OF JSON MIGRATION: CREATE NEW LINKED DATABASE FILE ===
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(modifier = Modifier.height(12.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Spacer(modifier = Modifier.height(8.dp))
 
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(colors.accentYellow),
-                        contentAlignment = Alignment.Center
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(colors.accentYellow),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = stringResource(R.string.onboarding_title),
+                        tint = colors.onAccentYellow,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Text(
+                    text = stringResource(R.string.onboarding_title),
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = colors.primaryText
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = stringResource(R.string.onboarding_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.secondaryText
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // === CARD 1: AUTO FUEL CALCULATION TOGGLE ===
+                TaxiCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Storage,
-                            contentDescription = "Создание базы данных",
-                            tint = colors.onAccentYellow,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Text(
-                        text = "Создайте файл базы данных",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = colors.primaryText
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = "Резервная копия JSON проверена. Теперь выберите, куда сохранить файл базы данных (.db) — все записи и настройки перенесутся в него и будут обновляться автоматически.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText
-                    )
-
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    TaxiCard {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.cardTonal),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
+                                imageVector = Icons.Rounded.LocalGasStation,
                                 contentDescription = null,
-                                tint = colors.trendPositive,
+                                tint = colors.primaryText,
                                 modifier = Modifier.size(22.dp)
                             )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Данные из JSON готовы к переносу",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = "Авторасчёт топлива по пробегу",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.primaryText
                             )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (autoFuelEnabled) {
+                                    "Топливо будет списываться автоматически по пробегу смены"
+                                } else {
+                                    "Выключено — заправки можно указывать вручную в нужные смены"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryText
+                            )
                         }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.cardTonal)
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Записей о сменах",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.secondaryText
-                                )
-                                Text(
-                                    text = pendingJsonBackup.entries.size.toString(),
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.primaryText
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "Параметры топлива",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.secondaryText
-                                )
-                                Text(
-                                    text = "${Formatters.formatDoubleTrimmed(pendingJsonBackup.settings.fuelPrice)} ₽/л · ${Formatters.formatDoubleTrimmed(pendingJsonBackup.settings.fuelConsumption)} л",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.primaryText
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = "При будущей переустановке приложения достаточно будет открыть этот файл .db — все смены, цели и настройки восстановятся целиком.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.secondaryText
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    YellowPrimaryButton(
-                        text = if (isBusy) "Создание базы..." else "Создать файл базы данных (.db)",
-                        enabled = !isBusy,
-                        onClick = onConfirmCreateDbFromJson,
-                        modifier = Modifier.testTag("onboarding_create_db_from_json_button")
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    TextButton(
-                        onClick = onCancelPendingJson,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("onboarding_cancel_json_button")
-                    ) {
-                        Text(
-                            text = "Назад",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.secondaryText
-                        )
-                    }
-                }
-            }
-        } else {
-            // === MAIN ONBOARDING: FUEL SETUP + CREATE OR OPEN DATABASE FILE ===
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(colors.accentYellow),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LocalGasStation,
-                            contentDescription = stringResource(R.string.onboarding_title),
-                            tint = colors.onAccentYellow,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    Text(
-                        text = stringResource(R.string.onboarding_title),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = colors.primaryText
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = "Укажите параметры топлива и создайте файл базы данных (.db), чтобы все смены автоматически сохранялись в него. Либо откройте существующую базу.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    TaxiCard {
-                        OutlinedTextField(
-                            value = priceText,
-                            onValueChange = { raw ->
-                                priceText = filterDecimalInput(raw, maxLength = 8)
+                        Switch(
+                            checked = autoFuelEnabled,
+                            onCheckedChange = { checked ->
+                                autoFuelEnabled = checked
                                 errorMessage = null
                             },
-                            label = { Text(stringResource(R.string.onboarding_fuel_price_label)) },
-                            placeholder = { Text("Например, 60", color = colors.secondaryText) },
-                            suffix = { Text("₽/л", color = colors.secondaryText) },
-                            singleLine = true,
                             enabled = !isBusy,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Next
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                            ),
-                            colors = textFieldColors,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("onboarding_fuel_price_input")
+                            colors = switchColors,
+                            modifier = Modifier.testTag("onboarding_auto_fuel_switch")
                         )
+                    }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                    AnimatedVisibility(visible = autoFuelEnabled) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Spacer(modifier = Modifier.height(16.dp))
 
-                        OutlinedTextField(
-                            value = consumptionText,
-                            onValueChange = { raw ->
-                                consumptionText = filterDecimalInput(raw, maxLength = 7)
-                                errorMessage = null
-                            },
-                            label = { Text(stringResource(R.string.onboarding_fuel_consumption_label)) },
-                            placeholder = { Text("Например, 9,5", color = colors.secondaryText) },
-                            suffix = { Text("л/100 км", color = colors.secondaryText) },
-                            singleLine = true,
-                            enabled = !isBusy,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = { submitCreateNewDb() }
-                            ),
-                            colors = textFieldColors,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("onboarding_fuel_consumption_input")
-                        )
+                            OutlinedTextField(
+                                value = priceText,
+                                onValueChange = { raw ->
+                                    priceText = filterDecimalInput(raw, maxLength = 8)
+                                    errorMessage = null
+                                },
+                                label = { Text(stringResource(R.string.onboarding_fuel_price_label)) },
+                                placeholder = { Text("Например, 60", color = colors.secondaryText) },
+                                suffix = { Text("₽/л", color = colors.secondaryText) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                ),
+                                colors = textFieldColors,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("onboarding_fuel_price_input")
+                            )
 
-                        AnimatedVisibility(visible = isPreviewAvailable) {
-                            if (parsedPrice != null && parsedConsumption != null) {
-                                val costPer100Km = TaxiCalculations.calculateFuelCostKopecks(
-                                    mileageKm = 100.0,
-                                    fuelConsumptionPer100Km = parsedConsumption,
-                                    fuelPriceRub = parsedPrice
-                                )
-                                val costPer1Km = TaxiCalculations.calculateFuelCostKopecks(
-                                    mileageKm = 1.0,
-                                    fuelConsumptionPer100Km = parsedConsumption,
-                                    fuelPriceRub = parsedPrice
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 14.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(colors.cardTonal)
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "Расход на 100 км",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.secondaryText
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = Formatters.formatMoney(costPer100Km),
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = colors.primaryText
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "Цена 1 км",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.secondaryText
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = Formatters.formatMoney(costPer1Km),
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = colors.primaryText
-                                        )
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            OutlinedTextField(
+                                value = consumptionText,
+                                onValueChange = { raw ->
+                                    consumptionText = filterDecimalInput(raw, maxLength = 7)
+                                    errorMessage = null
+                                },
+                                label = { Text(stringResource(R.string.onboarding_fuel_consumption_label)) },
+                                placeholder = { Text("Например, 9,5", color = colors.secondaryText) },
+                                suffix = { Text("л/100 км", color = colors.secondaryText) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = if (mandatoryEnabled) ImeAction.Next else ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                                    onDone = { focusManager.clearFocus() }
+                                ),
+                                colors = textFieldColors,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("onboarding_fuel_consumption_input")
+                            )
+
+                            AnimatedVisibility(visible = isPreviewAvailable) {
+                                if (parsedPrice != null && parsedConsumption != null) {
+                                    val costPer100Km = TaxiCalculations.calculateFuelCostKopecks(
+                                        mileageKm = 100.0,
+                                        fuelConsumptionPer100Km = parsedConsumption,
+                                        fuelPriceRub = parsedPrice
+                                    )
+                                    val costPer1Km = TaxiCalculations.calculateFuelCostKopecks(
+                                        mileageKm = 1.0,
+                                        fuelConsumptionPer100Km = parsedConsumption,
+                                        fuelPriceRub = parsedPrice
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 12.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(colors.cardTonal)
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "Расход на 100 км",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.secondaryText
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = Formatters.formatMoney(costPer100Km),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = colors.primaryText
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "Цена 1 км",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.secondaryText
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = Formatters.formatMoney(costPer1Km),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = colors.primaryText
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-
-                        if (errorMessage != null) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.trendNegative,
-                                modifier = Modifier.testTag("onboarding_error_text")
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = stringResource(R.string.onboarding_settings_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.secondaryText
-                        )
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(
-                            color = colors.accentBlue,
-                            modifier = Modifier.size(28.dp),
-                            strokeWidth = 3.dp
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // === CARD 2: DAILY MANDATORY PAYMENT TOGGLE ===
+                TaxiCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.cardTonal),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = colors.primaryText,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ежедневный обязательный платёж",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.primaryText
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (mandatoryEnabled) {
+                                    "Будет учитываться как ежедневный расход с сегодняшнего дня"
+                                } else {
+                                    "Например, аренда авто — можно включить позже в настройках"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryText
+                            )
+                        }
+                        Switch(
+                            checked = mandatoryEnabled,
+                            onCheckedChange = { checked ->
+                                mandatoryEnabled = checked
+                                errorMessage = null
+                            },
+                            enabled = !isBusy,
+                            colors = switchColors,
+                            modifier = Modifier.testTag("onboarding_mandatory_switch")
                         )
                     }
 
-                    YellowPrimaryButton(
-                        text = "Создать файл базы данных",
-                        enabled = !isBusy,
-                        onClick = { submitCreateNewDb() },
-                        modifier = Modifier.testTag("onboarding_continue_button")
-                    )
+                    AnimatedVisibility(visible = mandatoryEnabled) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Spacer(modifier = Modifier.height(16.dp))
 
-                    Surface(
-                        onClick = onOpenExistingDatabase,
-                        enabled = !isBusy,
-                        shape = RoundedCornerShape(26.dp),
-                        color = colors.cardSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("onboarding_open_db_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FolderOpen,
-                                contentDescription = null,
-                                tint = colors.accentBlue,
-                                modifier = Modifier.size(20.dp)
+                            OutlinedTextField(
+                                value = mandatoryAmountText,
+                                onValueChange = { raw ->
+                                    mandatoryAmountText = filterDecimalInput(raw, maxLength = 9)
+                                    errorMessage = null
+                                },
+                                label = { Text("Сумма в день, ₽") },
+                                placeholder = { Text("Например, 2500", color = colors.secondaryText) },
+                                suffix = { Text("₽/день", color = colors.secondaryText) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                ),
+                                colors = textFieldColors,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("onboarding_mandatory_amount_input")
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Выбрать существующую базу (.db)",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.primaryText
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            OutlinedTextField(
+                                value = mandatoryTitleText,
+                                onValueChange = { raw ->
+                                    if (raw.length <= 40) {
+                                        mandatoryTitleText = raw
+                                    }
+                                },
+                                label = { Text("Название расхода") },
+                                placeholder = { Text("Аренда", color = colors.secondaryText) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Text,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { focusManager.clearFocus() }
+                                ),
+                                colors = textFieldColors,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("onboarding_mandatory_title_input")
                             )
                         }
                     }
+                }
 
-                    TextButton(
-                        onClick = onPickJsonBackup,
-                        enabled = !isBusy,
+                if (errorMessage != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.trendNegative,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("onboarding_restore_backup_button")
+                            .padding(horizontal = 4.dp)
+                            .testTag("onboarding_error_text")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.onboarding_settings_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.secondaryText,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        color = colors.accentBlue,
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 3.dp
+                    )
+                }
+
+                YellowPrimaryButton(
+                    text = stringResource(R.string.onboarding_continue),
+                    enabled = !isBusy,
+                    onClick = { submitCreateNewDb() },
+                    modifier = Modifier.testTag("onboarding_continue_button")
+                )
+
+                Surface(
+                    onClick = onOpenExistingDatabase,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(26.dp),
+                    color = colors.cardSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("onboarding_open_db_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Restore,
+                            imageVector = Icons.Rounded.FolderOpen,
                             contentDescription = null,
-                            tint = colors.secondaryText,
-                            modifier = Modifier.size(18.dp)
+                            tint = colors.accentBlue,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Восстановить из резервной копии (JSON)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.secondaryText
+                            text = stringResource(R.string.onboarding_open_existing_file),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.primaryText
                         )
                     }
                 }

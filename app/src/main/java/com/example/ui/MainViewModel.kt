@@ -21,6 +21,7 @@ import com.example.domain.GoalPeriod
 import com.example.domain.GoalProgress
 import com.example.domain.HeatmapCell
 import com.example.domain.MonthForecast
+import com.example.domain.OnboardingSetupConfig
 import com.example.domain.PeriodBarBucket
 import com.example.domain.PeriodMetrics
 import com.example.domain.TaxiCalculations
@@ -323,6 +324,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateAutoFuelCalculationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateAutoFuelCalculationEnabled(enabled)
+                .onSuccess {
+                    _statusMessage.value = if (enabled) {
+                        "Авторасчёт топлива включён"
+                    } else {
+                        "Авторасчёт топлива отключён"
+                    }
+                }
+                .onFailure {
+                    _statusMessage.value = "Не удалось сохранить настройку топлива"
+                }
+        }
+    }
+
+    fun updateDailyMandatoryPayment(
+        enabled: Boolean,
+        amountKopecks: Long,
+        title: String,
+        startEpochDay: Long?
+    ) {
+        viewModelScope.launch {
+            repository.updateDailyMandatoryPayment(enabled, amountKopecks, title, startEpochDay)
+                .onSuccess {
+                    _statusMessage.value = if (enabled) {
+                        "Ежедневный платёж сохранён"
+                    } else {
+                        "Ежедневный платёж отключён"
+                    }
+                }
+                .onFailure {
+                    _statusMessage.value = "Не удалось сохранить обязательный платёж"
+                }
+        }
+    }
+
     fun updateThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             repository.updateThemeMode(mode)
@@ -353,12 +391,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return repository.validateBackupJson(json)
     }
 
-    suspend fun createAndLinkDatabaseWithFuel(
+    suspend fun createAndLinkDatabaseWithOnboarding(
         uri: Uri,
-        price: Double,
-        consumption: Double
+        config: OnboardingSetupConfig
     ): Result<String> {
-        val result = repository.createAndLinkDatabaseWithFuel(uri, price, consumption)
+        val result = repository.createAndLinkDatabaseWithOnboarding(uri, config)
         if (result.isSuccess) refreshClock()
         return result
     }
@@ -415,8 +452,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val zone = ZoneId.systemDefault()
         val slices = TaxiCalculations.splitEntriesByCalendarDay(entries, zone)
         val byDate = slices.groupBy({ it.date }, { it.entry })
+        val earliestDate = byDate.keys.minOrNull()
+        val mandatoryTitle = appSettings.effectiveMandatoryPaymentTitle
+        val dailyMandatory = appSettings.dailyMandatoryPaymentKopecks
+
         val todayEntries = byDate[today].orEmpty()
-        val todayMetrics = TaxiCalculations.calculatePeriodMetrics(todayEntries)
+        val todayMandDays = TaxiCalculations.countMandatoryPaymentDays(today, today, today, earliestDate, appSettings)
+        val todayMetrics = TaxiCalculations.calculatePeriodMetrics(
+            entries = todayEntries,
+            mandatoryPaymentKopecks = todayMandDays.toLong() * dailyMandatory,
+            mandatoryPaymentDays = todayMandDays,
+            mandatoryPaymentTitle = mandatoryTitle
+        )
 
         val last7DaysBars = (6 downTo 0).map { offset ->
             val d = today.minusDays(offset.toLong())
@@ -429,7 +476,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sevenDayEntries = slices
             .filter { !it.date.isBefore(sevenDaysStart) && !it.date.isAfter(today) }
             .map { it.entry }
-        val sevenDayMetrics = TaxiCalculations.calculatePeriodMetrics(sevenDayEntries)
+        val sevenMandDays = TaxiCalculations.countMandatoryPaymentDays(sevenDaysStart, today, today, earliestDate, appSettings)
+        val sevenDayMetrics = TaxiCalculations.calculatePeriodMetrics(
+            entries = sevenDayEntries,
+            mandatoryPaymentKopecks = sevenMandDays.toLong() * dailyMandatory,
+            mandatoryPaymentDays = sevenMandDays,
+            mandatoryPaymentTitle = mandatoryTitle
+        )
         val sevenDayAvgHourly = sevenDayMetrics.grossPerHourKopecks
         val todayHourly = todayMetrics.grossPerHourKopecks
         val isAbove = if (todayHourly != null && sevenDayAvgHourly != null) {
@@ -444,7 +497,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val weekEntries = slices
             .filter { !it.date.isBefore(weekStart) && !it.date.isAfter(weekEnd) }
             .map { it.entry }
-        val weekMetrics = TaxiCalculations.calculatePeriodMetrics(weekEntries)
+        val weekMandDays = TaxiCalculations.countMandatoryPaymentDays(weekStart, weekEnd, today, earliestDate, appSettings)
+        val weekMetrics = TaxiCalculations.calculatePeriodMetrics(
+            entries = weekEntries,
+            mandatoryPaymentKopecks = weekMandDays.toLong() * dailyMandatory,
+            mandatoryPaymentDays = weekMandDays,
+            mandatoryPaymentTitle = mandatoryTitle
+        )
 
         val last4WeeksBars = (3 downTo 0).map { offset ->
             val wStart = weekStart.minusWeeks(offset.toLong())
@@ -460,10 +519,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val ym = YearMonth.from(today)
+        val monthStart = ym.atDay(1)
+        val monthEnd = ym.atEndOfMonth()
         val monthEntries = slices
             .filter { it.date.year == ym.year && it.date.month == ym.month }
             .map { it.entry }
-        val monthMetrics = TaxiCalculations.calculatePeriodMetrics(monthEntries)
+        val monthMandDays = TaxiCalculations.countMandatoryPaymentDays(monthStart, monthEnd, today, earliestDate, appSettings)
+        val monthMetrics = TaxiCalculations.calculatePeriodMetrics(
+            entries = monthEntries,
+            mandatoryPaymentKopecks = monthMandDays.toLong() * dailyMandatory,
+            mandatoryPaymentDays = monthMandDays,
+            mandatoryPaymentTitle = mandatoryTitle
+        )
 
         val last5MonthsBars = (4 downTo 0).map { offset ->
             val m = ym.minusMonths(offset.toLong())
@@ -477,7 +544,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        val allEntriesMetrics = TaxiCalculations.calculatePeriodMetrics(entries)
+        val allMandDays = if (earliestDate != null) {
+            TaxiCalculations.countMandatoryPaymentDays(earliestDate, today, today, earliestDate, appSettings)
+        } else {
+            0
+        }
+        val allEntriesMetrics = TaxiCalculations.calculatePeriodMetrics(
+            entries = entries,
+            mandatoryPaymentKopecks = allMandDays.toLong() * dailyMandatory,
+            mandatoryPaymentDays = allMandDays,
+            mandatoryPaymentTitle = mandatoryTitle
+        )
 
         val allGoals = listOf(appSettings.dayGoal, appSettings.weekGoal, appSettings.monthGoal).map { goal ->
             val metrics = when (goal.period) {
@@ -510,7 +587,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val primaryGoal = allGoals.firstOrNull { it.goal.enabled && it.goal.amountKopecks > 0L }
-        val forecast = TaxiCalculations.calculateMonthForecast(entries, today, zone)
+        val forecast = TaxiCalculations.calculateMonthForecast(entries, today, zone, appSettings)
 
         return HomeUiState(
             todayMetrics = todayMetrics,
@@ -538,6 +615,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val granularity = selection.granularity
         val customRange = selection.customRange
         val slices = TaxiCalculations.splitEntriesByCalendarDay(entries, zone)
+        val earliestDate = slices.minOfOrNull { it.date }
+        val mandatoryTitle = appSettings.effectiveMandatoryPaymentTitle
+        val dailyMandatory = appSettings.dailyMandatoryPaymentKopecks
 
         val buckets = if (customRange != null) {
             val (rStart, rEnd) = customRange
@@ -546,13 +626,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             (0 until daysCount).map { offset ->
                 val date = rStart.plusDays(offset.toLong())
                 val dayEntries = byDate[date].orEmpty()
+                val mDays = TaxiCalculations.countMandatoryPaymentDays(date, date, today, earliestDate, appSettings)
                 PeriodBarBucket(
                     id = "D:$date",
-                    label = com.example.domain.Formatters.formatDayShortMonth(date),
-                    fullTitle = com.example.domain.Formatters.formatDateHeader(date, today),
+                    label = Formatters.formatDayShortMonth(date),
+                    fullTitle = Formatters.formatDateHeader(date, today),
                     startDate = date,
                     endDate = date,
-                    metrics = TaxiCalculations.calculatePeriodMetrics(dayEntries),
+                    metrics = TaxiCalculations.calculatePeriodMetrics(
+                        entries = dayEntries,
+                        mandatoryPaymentKopecks = mDays.toLong() * dailyMandatory,
+                        mandatoryPaymentDays = mDays,
+                        mandatoryPaymentTitle = mandatoryTitle
+                    ),
                     entries = dayEntries,
                     isCurrent = date == today
                 )
@@ -564,7 +650,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 anchorDate = selection.anchorDate,
                 today = today,
                 firstDayOfWeek = appSettings.firstDayOfWeek,
-                zoneId = zone
+                zoneId = zone,
+                settings = appSettings
             )
         }
 
@@ -590,8 +677,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val rangeEntries = slices
                 .filter { !it.date.isBefore(rStart) && !it.date.isAfter(rEnd) }
                 .map { it.entry }
-            activeMetrics = TaxiCalculations.calculatePeriodMetrics(rangeEntries)
-            activeTitle = "${com.example.domain.Formatters.formatDayShortMonth(rStart)} – ${com.example.domain.Formatters.formatDayShortMonth(rEnd)}"
+            val rangeMandDays = TaxiCalculations.countMandatoryPaymentDays(rStart, rEnd, today, earliestDate, appSettings)
+            activeMetrics = TaxiCalculations.calculatePeriodMetrics(
+                entries = rangeEntries,
+                mandatoryPaymentKopecks = rangeMandDays.toLong() * dailyMandatory,
+                mandatoryPaymentDays = rangeMandDays,
+                mandatoryPaymentTitle = mandatoryTitle
+            )
+            activeTitle = "${Formatters.formatDayShortMonth(rStart)} – ${Formatters.formatDayShortMonth(rEnd)}"
 
             val spanDays = ChronoUnit.DAYS.between(rStart, rEnd) + 1
             val prevEnd = rStart.minusDays(1)
@@ -599,7 +692,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val prevEntries = slices
                 .filter { !it.date.isBefore(prevStart) && !it.date.isAfter(prevEnd) }
                 .map { it.entry }
-            val prevMetrics = TaxiCalculations.calculatePeriodMetrics(prevEntries)
+            val prevMandDays = TaxiCalculations.countMandatoryPaymentDays(prevStart, prevEnd, today, earliestDate, appSettings)
+            val prevMetrics = TaxiCalculations.calculatePeriodMetrics(
+                entries = prevEntries,
+                mandatoryPaymentKopecks = prevMandDays.toLong() * dailyMandatory,
+                mandatoryPaymentDays = prevMandDays,
+                mandatoryPaymentTitle = mandatoryTitle
+            )
 
             revenueDelta = TaxiCalculations.calculateDeltaPercent(activeMetrics.revenueKopecks, prevMetrics.revenueKopecks)
             hourlyDelta = if (activeMetrics.grossPerHourKopecks != null && prevMetrics.grossPerHourKopecks != null) {
@@ -640,7 +739,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val heatmapCells = TaxiCalculations.buildHourlyHeatmap(entries, zone)
         val weekdayStats = TaxiCalculations.buildWeekdayStats(entries, zone, appSettings.firstDayOfWeek)
         val bestStartHours = TaxiCalculations.buildBestStartHours(heatmapCells, topN = 3)
-        val monthForecast = TaxiCalculations.calculateMonthForecast(entries, today, zone)
+        val monthForecast = TaxiCalculations.calculateMonthForecast(entries, today, zone, appSettings)
 
         return AnalyticsUiState(
             granularity = granularity,
